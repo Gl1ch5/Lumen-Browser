@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Диспетчер задач</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+  <style>
+    .tm-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .tm-card { padding: 12px 14px; }
+    .tm-val { font-size: 20px; font-weight: 600; margin-top: 2px; }
+    .tm-lbl { font-size: 12px; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-header">
+      <h1 class="page-title">Диспетчер задач</h1>
+      <div class="header-actions">
+        <button id="freeBtn" class="btn btn-primary">Освободить память</button>
+      </div>
+    </header>
+
+    <div class="tm-stats">
+      <div class="card tm-card">
+        <div class="tm-lbl">Общая память процесса</div>
+        <div id="tmRam" class="tm-val">0 МБ</div>
+      </div>
+      <div class="card tm-card">
+        <div class="tm-lbl">Активные / Всего вкладок</div>
+        <div id="tmTabs" class="tm-val">0 / 0</div>
+      </div>
+      <div class="card tm-card">
+        <div class="tm-lbl">Окон / Процессов</div>
+        <div id="tmProcs" class="tm-val">1 / 1</div>
+      </div>
+    </div>
+
+    <div id="listWrap"></div>
+  </div>
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      await LumenPage.initTheme();
+      const listWrap = document.getElementById('listWrap');
+
+      async function cmd(tabId, action) {
+        await LumenPage.action('task_tab_cmd', { tabId, cmd: action });
+        setTimeout(load, 250);
+      }
+
+      async function load() {
+        const r = await fetch('/api/taskmanager');
+        const d = await r.json();
+        const t = d.telemetry || {};
+        document.getElementById('tmRam').textContent = `${t.total_mb || 0} МБ`;
+        document.getElementById('tmTabs').textContent = `${t.tabs_live || 0} / ${t.tabs_total || 0}`;
+        document.getElementById('tmProcs').textContent = `${t.windows_count || 1} / ${t.process_count || 1}`;
+
+        const rows = d.tabs || [];
+        listWrap.innerHTML = `<div class="card list-group">${rows.map((row) => `
+          <div class="list-row">
+            <div class="row-main">
+              <div class="row-title">${LumenPage.esc(row.title)}</div>
+              <div class="row-url">Окно ${row.windowIndex} · ${LumenPage.esc(row.status)} · ${LumenPage.esc(row.url)}</div>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-sm" data-c="focus" data-id="${LumenPage.esc(row.tabId)}">Перейти</button>
+              ${!row.active && !row.discarded ? `<button class="btn btn-sm" data-c="discard" data-id="${LumenPage.esc(row.tabId)}">Выгрузить</button>` : ''}
+              <button class="btn btn-sm btn-danger" data-c="close" data-id="${LumenPage.esc(row.tabId)}">Закрыть</button>
+            </div>
+          </div>
+        `).join('')}</div>`;
+
+        listWrap.querySelectorAll('[data-c]').forEach((b) => {
+          b.addEventListener('click', () => cmd(b.dataset.id, b.dataset.c));
+        });
+      }
+
+      document.getElementById('freeBtn').addEventListener('click', async () => {
+        await LumenPage.action('free_memory');
+        setTimeout(load, 400);
+      });
+
+      load();
+      setInterval(load, 2500);
+    })();
+  </script>
+</body>
+</html>

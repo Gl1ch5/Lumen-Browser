@@ -422,6 +422,38 @@
     applyBackgroundUI();
   });
 
+  async function checkDefaultBrowserPrompt() {
+    const bar = document.getElementById('defaultBrowserBar');
+    if (!bar || settings.default_browser_prompt_dismissed) return;
+    try {
+      const r = await fetch('/api/system/status');
+      const st = await r.json();
+      if (!st.is_default_browser) {
+        bar.hidden = false;
+      }
+    } catch (_) {}
+  }
+
+  const ntMakeDef = document.getElementById('ntMakeDefaultBtn');
+  if (ntMakeDef) {
+    ntMakeDef.addEventListener('click', async () => {
+      await fetch('/api/system/register_default', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ create_shortcut: true, open_settings: true }),
+      });
+      document.getElementById('defaultBrowserBar').hidden = true;
+    });
+  }
+  const ntDismissDef = document.getElementById('ntDismissDefaultBtn');
+  if (ntDismissDef) {
+    ntDismissDef.addEventListener('click', async () => {
+      await savePatch({ default_browser_prompt_dismissed: true });
+      document.getElementById('defaultBrowserBar').hidden = true;
+    });
+  }
+
   applyBackgroundUI();
   loadShortcuts();
+  checkDefaultBrowserPrompt();
 })();

@@ -45,6 +45,33 @@ from browser.translator import (
     is_translate_blocked,
     remove_host_from_translate_blacklist,
 )
+from browser.chrome_parity.permissions import SitePermissionsManager, normalize_permission_kind
+from browser.chrome_parity.reader_mode import ReadingListManager
+from browser.media.crash_recovery import CrashRecoveryManager, build_restore_state_js
+from browser.media.downloads_manager import (
+    DownloadsManager,
+    classify_download_kind,
+    guess_download_mime,
+    is_previewable_file,
+)
+from browser.system.single_instance import (
+    SingleInstanceServer,
+    parse_launch_argv,
+    try_forward_to_running_instance,
+)
+from browser.system.updater import is_newer_version, parse_version, select_best_asset
+from browser.system.win32_process import is_pid_alive
+from browser.system.windows_integration import get_integration_status
+from browser.vault.passwords import (
+    PasswordManager,
+    decrypt_vault_from_sync,
+    dpapi_decrypt,
+    dpapi_encrypt,
+    encrypt_vault_for_sync,
+    generate_password,
+)
+from installer.setup_main import parse_args as parse_setup_args
+from installer.version_info import render_version_info
 
 def test_url_helpers() -> None:
     assert normalize_input_to_url("google.com") == "https://google.com"
@@ -609,6 +636,149 @@ def test_ram_cache_mods_and_agent() -> None:
         st.close()
 
 
+def test_v7_systems() -> None:
+    # 1. Updater version parsing & asset selection (delta -> update -> setup -> portable)
+    assert parse_version("v7.1.0") == (7, 1, 0)
+    assert is_newer_version("v7.1.0", "7.0.0")
+    assert not is_newer_version("v7.0.0", "7.0.0")
+    assets = [
+        {"name": "LumenBrowser.exe", "browser_download_url": "https://x/LumenBrowser.exe", "size": 30000000},
+        {"name": "LumenBrowserSetup.exe", "browser_download_url": "https://x/Setup.exe", "size": 31000000},
+        {"name": "LumenBrowser-delta-7.0.0-to-7.1.0.zip", "browser_download_url": "https://x/delta.zip", "size": 400000},
+    ]
+    best_onedir = select_best_asset(assets, current_ver="7.0.0", remote_ver="v7.1.0", is_onedir=True)
+    assert best_onedir and best_onedir["kind"] == "delta_zip"
+    best_port = select_best_asset(assets, current_ver="7.0.0", remote_ver="v7.1.0", is_onedir=False)
+    assert best_port and best_port["kind"] == "setup_exe"
+
+    # 2. Win32 process & Windows integration status + installer metadata
+    assert is_pid_alive(os.getpid())
+    st_win = get_integration_status()
+    assert "registered" in st_win and "autostart" in st_win and "defaults" in st_win
+    ver_txt = render_version_info("Lumen Browser", "LumenBrowser", "LumenBrowser.exe")
+    assert "Lumen Browser" in ver_txt and "LumenBrowser.exe" in ver_txt
+    s_args = parse_setup_args(["--silent", "--update", "--dir", "C:\\Temp\\Lumen"])
+    assert s_args.silent and s_args.update and s_args.dir == "C:\\Temp\\Lumen"
+
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+
+        # 3. Single-instance argv parser & localhost IPC roundtrip
+        sample_html = td_path / "local.html"
+        sample_html.write_text("<h1>Hi</h1>", encoding="utf-8")
+        parsed = parse_launch_argv(["https://github.com", str(sample_html), "--new-window"])
+        assert parsed["new_window"] is True
+        assert parsed["urls"][0] == "https://github.com"
+        assert parsed["urls"][1].startswith("file:///")
+
+        received: list[dict] = []
+        ipc_srv = SingleInstanceServer(on_message=lambda m: (received.append(m), {"ok": True})[1], data_dir=td_path)
+        ipc_srv.start()
+        try:
+            # Simulate second instance with different PID check bypass via direct _send_ipc_payload
+            from browser.system.single_instance import _send_ipc_payload
+            lock = json.loads((td_path / "instance.json").read_text(encoding="utf-8"))
+            resp = _send_ipc_payload(lock["port"], {"token": lock["token"], "action": "open_urls", "urls": ["https://example.com"]})
+            assert resp and resp.get("ok") is True
+            assert received and received[0]["urls"] == ["https://example.com"]
+        finally:
+            ipc_srv.stop()
+
+        # 4. Password Manager: DPAPI + AES-256-GCM E2E sync + Generator
+        raw_pw = b"Sup3r!Secret#Vault2026"
+        enc_dpapi = dpapi_encrypt(raw_pw)
+        assert enc_dpapi != raw_pw and dpapi_decrypt(enc_dpapi) == raw_pw
+        gen = generate_password(20, use_upper=True, use_lower=True, use_digits=True, use_symbols=True)
+        assert len(gen) == 20
+
+        pm = PasswordManager(os.path.join(td, "vault.db"))
+        saved = pm.upsert("https://github.com/login", "pavel", "GhPass!99", notes="main")
+        assert saved["host"] == "github.com"
+        matches = pm.get_for_url("https://gist.github.com/test")
+        assert len(matches) == 1 and matches[0]["password"] == "GhPass!99"
+        assert pm.has_exact_credential("https://github.com", "pavel", "GhPass!99")
+
+        enc_blob = pm.export_encrypted_sync("secret-key-123")
+        assert enc_blob and enc_blob["alg"] == "AES-256-GCM-PBKDF2"
+        assert "GhPass!99" not in json.dumps(enc_blob)
+        assert decrypt_vault_from_sync(enc_blob, "wrong-key") == []
+        pm2 = PasswordManager(os.path.join(td, "vault2.db"))
+        assert pm2.merge_encrypted_sync(enc_blob, "secret-key-123") == 1
+        assert pm2.get_for_url("https://github.com")[0]["password"] == "GhPass!99"
+        pm.close()
+        pm2.close()
+
+        # 5. Downloads Manager + HTTP Range preview endpoint
+        assert classify_download_kind("report.pdf") == "pdf"
+        assert classify_download_kind("clip.mp4") == "video"
+        assert is_previewable_file("photo.webp") and not is_previewable_file("installer.exe")
+        assert guess_download_mime("doc.pdf") == "application/pdf"
+
+        st = BrowserStorage(os.path.join(td, "dl.db"))
+        dm = DownloadsManager(st)
+        pm_srv = PasswordManager(st.db_path)
+        perm_mgr = SitePermissionsManager(st.db_path)
+        read_mgr = ReadingListManager(st.db_path)
+
+        pdf_file = td_path / "sample.pdf"
+        pdf_file.write_bytes(b"%PDF-1.4\nhello world content")
+        st.upsert_download("dl1", "https://example.com/sample.pdf", "sample.pdf", str(pdf_file), 28, 28, "completed", 1.0, 2.0)
+        enriched = dm.list_enriched(kind="docs")
+        assert len(enriched) == 1 and enriched[0]["previewable"] is True
+
+        srv = LocalBrowserServer(
+            storage=st,
+            password_manager=pm_srv,
+            downloads_manager=dm,
+            permissions_manager=perm_mgr,
+            reading_list=read_mgr,
+        )
+        srv.start()
+        try:
+            req = urllib.request.Request(f"{srv.base_url}/api/downloads/file?id=dl1", headers={"Range": "bytes=0-7"})
+            with urllib.request.urlopen(req, timeout=3) as r:
+                assert r.status == 206
+                assert r.read() == b"%PDF-1.4"
+            with urllib.request.urlopen(f"{srv.base_url}/api/system/status", timeout=3) as r:
+                sys_st = json.loads(r.read().decode())
+                assert "version" in sys_st
+        finally:
+            srv.stop()
+
+        # 6. Crash Recovery (scroll + non-password forms + crash-loop guard)
+        cr = CrashRecoveryManager(td_path / "crash.json")
+        cr.update_state("tab1", "https://example.com/form", 0, 540, [
+            {"idx": 0, "tag": "input", "type": "text", "id": "q", "name": "q", "value": "hello"},
+            {"idx": 1, "tag": "input", "type": "password", "id": "p", "name": "p", "value": "SECRET"},
+        ])
+        snap = cr.get_snapshot("tab1")
+        assert snap and snap["scrollY"] == 540 and len(snap["forms"]) == 1
+        js = build_restore_state_js(snap)
+        assert "540" in js and "SECRET" not in js
+        p1 = cr.record_crash_and_prepare_restore("tab1", "https://example.com/form")
+        assert p1["can_auto_recover"] is True
+        restored = cr.consume_pending_restore("tab1", "https://example.com/form")
+        assert restored and restored["scrollY"] == 540
+        for _ in range(3):
+            p_loop = cr.record_crash_and_prepare_restore("tab1", "https://example.com/form")
+        assert p_loop["can_auto_recover"] is False
+
+        # 7. Chrome-parity Site Permissions & Reading List
+        assert normalize_permission_kind("CoreWebView2PermissionKind.Microphone") == "microphone"
+        perm_mgr.set_decision("https://meet.google.com/abc", "microphone", "allow")
+        assert perm_mgr.get_decision("https://meet.google.com/xyz", "microphone") == "allow"
+        read_mgr.add("https://habr.com/post/1", "Статья")
+        items_rl = read_mgr.list_items()
+        assert len(items_rl) == 1 and items_rl[0]["is_read"] is False
+        read_mgr.set_read(items_rl[0]["id"], True)
+        assert read_mgr.list_items()[0]["is_read"] is True
+
+        perm_mgr.close()
+        read_mgr.close()
+        pm_srv.close()
+        st.close()
+
+
 if __name__ == "__main__":
     test_url_helpers()
     test_tracker_blocker()
@@ -622,4 +792,5 @@ if __name__ == "__main__":
     test_sync_payload_merge()
     test_extension_bridge()
     test_ram_cache_mods_and_agent()
+    test_v7_systems()
     print("ALL CORE TESTS PASSED")

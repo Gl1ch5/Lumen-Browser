@@ -40,6 +40,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 6.2A4.8 4.8 0 0 0 3.7 5.4M3.4 9.8a4.8 4.8 0 0 0 8.9.8"/><path d="M12.8 3.6v2.7h-2.7M3.2 12.4V9.7h2.7"/></svg>
         <span>Синхронизация</span>
       </button>
+      <button type="button" class="nav-cat" data-cat="system">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="8.2" rx="1.6"/><path d="M5.2 13.4h5.6M8 10.8v2.6"/></svg>
+        <span>Система и обновления</span>
+      </button>
     </aside>
 
     <main class="settings-content">
@@ -574,6 +578,96 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- 8. System, Default Browser, Autostart, Updates & Permissions -->
+      <section class="cat-pane" data-pane="system">
+        <h1 class="pane-title">Система и обновления</h1>
+
+        <div class="card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Браузер по умолчанию в Windows</div>
+              <div class="setting-desc" id="sysDefaultDesc">Регистрирует Lumen для http://, https://, .html, .htm, .pdf, .svg и .webp</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="sysMakeDefaultBtn" class="btn btn-primary">Сделать по умолчанию</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Автозапуск при входе в Windows</div>
+              <div class="setting-desc" id="sysAutostartDesc">Добавляет Lumen Browser в автозагрузку текущего пользователя</div>
+            </div>
+            <button type="button" id="sysAutostartSwitch" class="switch" role="switch" aria-checked="false"></button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Ярлыки Windows</div>
+              <div class="setting-desc" id="sysShortcutsDesc">Создаёт ярлык в меню Пуск и на рабочем столе</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="sysStartShortcutBtn" class="btn">В Пуск</button>
+              <button type="button" id="sysDeskShortcutBtn" class="btn">На рабочий стол</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Автопроверка обновлений GitHub</div>
+              <div class="setting-desc" id="sysUpdateDesc">Текущая версия: v7.0.0 · Тихое и дельта-обновление</div>
+            </div>
+            <button type="button" id="sysAutoUpdateSwitch" class="switch" role="switch" aria-checked="true"></button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name" id="sysUpdateTitle">Проверка новых релизов</div>
+              <div class="setting-desc" id="sysUpdateStatus">Нажмите «Проверить», чтобы сравнить с последним релизом GitHub</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="sysCheckUpdateBtn" class="btn">Проверить</button>
+              <button type="button" id="sysDownloadUpdateBtn" class="btn btn-primary" hidden>Скачать</button>
+              <button type="button" id="sysApplyUpdateBtn" class="btn btn-primary" hidden>Установить и перезапустить</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Менеджер паролей и автозаполнение</div>
+              <div class="setting-desc">Локальное шифрование DPAPI и генератор паролей в формах входа</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="sysOpenPasswordsBtn" class="btn">Открыть пароли</button>
+              <button type="button" id="sysPasswordsSwitch" class="switch" role="switch" aria-checked="true"></button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Зашифрованная синхронизация паролей</div>
+              <div class="setting-desc">Шифрует пароли AES-256-GCM на устройстве перед отправкой в облако</div>
+            </div>
+            <button type="button" id="sysPasswordsSyncSwitch" class="switch" role="switch" aria-checked="true"></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Разрешения сайтов</div>
+              <div class="setting-desc">Камера, микрофон, геолокация, уведомления и буфер обмена</div>
+            </div>
+            <button type="button" id="sysRefreshPermsBtn" class="btn">Обновить</button>
+          </div>
+          <div id="sysPermsList" style="padding: 0 16px 12px;"></div>
         </div>
       </section>
     </main>

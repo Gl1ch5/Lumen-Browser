@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Список для чтения</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-header">
+      <h1 class="page-title">Список для чтения</h1>
+    </header>
+    <div id="content"></div>
+  </div>
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      await LumenPage.initTheme();
+      const content = document.getElementById('content');
+
+      async function load() {
+        const r = await fetch('/api/reading');
+        const d = await r.json();
+        const items = d.items || [];
+        if (!items.length) {
+          content.innerHTML = '<div class="card"><div class="empty-state">Список для чтения пуст. Сохраняйте статьи через меню Инструменты.</div></div>';
+          return;
+        }
+        content.innerHTML = `<div class="card list-group">${items.map((it) => `
+          <div class="list-row" style="${it.is_read ? 'opacity:0.6' : ''}">
+            <div class="row-main" style="cursor:pointer" data-open="${LumenPage.esc(it.url)}">
+              <div class="row-title">${LumenPage.esc(it.title || it.url)}</div>
+              <div class="row-url">${LumenPage.esc(it.url)}</div>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-sm" data-read="${it.id}" data-val="${it.is_read ? '0' : '1'}">${it.is_read ? 'Не прочитано' : 'Прочитано'}</button>
+              <button class="btn btn-sm btn-danger" data-del="${it.id}">Удалить</button>
+            </div>
+          </div>
+        `).join('')}</div>`;
+
+        content.querySelectorAll('[data-open]').forEach((el) => {
+          el.addEventListener('click', () => LumenPage.action('navigate', { url: el.dataset.open, new_tab: false }));
+        });
+        content.querySelectorAll('[data-read]').forEach((b) => {
+          b.addEventListener('click', async () => {
+            await fetch('/api/reading', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: Number(b.dataset.read), is_read: b.dataset.val === '1' }),
+            });
+            load();
+          });
+        });
+        content.querySelectorAll('[data-del]').forEach((b) => {
+          b.addEventListener('click', async () => {
+            await fetch(`/api/reading/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' });
+            load();
+          });
+        });
+      }
+      load();
+    })();
+  </script>
+</body>
+</html>

@@ -321,11 +321,15 @@
     }
   }
 
-  // ---- Smooth Pointer Drag-to-Reorder ----
+  // ---- Smooth Pointer Drag-to-Reorder & Tab Tear-Off ----
   function startTabDrag(startEvt, tabEl, tab, origIndex) {
     const startX = startEvt.clientX;
+    const startY = startEvt.clientY;
     let dragging = false;
+    let detaching = false;
     let targetIndex = origIndex;
+    let lastScreenX = startEvt.screenX || 0;
+    let lastScreenY = startEvt.screenY || 0;
 
     const siblings = Array.from(els.tabsStrip.querySelectorAll('.tab'));
     const rects = siblings.map((s) => s.getBoundingClientRect());
@@ -335,12 +339,26 @@
 
     function onMove(ev) {
       const dx = ev.clientX - startX;
-      if (!dragging && Math.abs(dx) > 5) {
+      const dy = ev.clientY - startY;
+      lastScreenX = ev.screenX || lastScreenX;
+      lastScreenY = ev.screenY || lastScreenY;
+
+      if (!dragging && (Math.abs(dx) > 5 || Math.abs(dy) > 10)) {
         dragging = true;
         isDraggingTab = true;
         tabEl.classList.add('dragging');
       }
       if (!dragging) return;
+
+      const wantDetach = state.tabs.length > 1 && Math.abs(dy) > 42;
+      detaching = wantDetach;
+      if (detaching) {
+        tabEl.style.opacity = '0.52';
+        tabEl.style.transform = `translate(${dx}px, ${Math.max(-12, Math.min(18, dy * 0.35))}px)`;
+        return;
+      }
+
+      tabEl.style.opacity = '';
       tabEl.style.transform = `translateX(${dx}px)`;
 
       // Determine new index from pointer X
@@ -363,11 +381,16 @@
       window.removeEventListener('mouseup', onUp);
       window.removeEventListener('blur', onCancel);
       if (dragging) {
+        const wasDetach = detaching;
         dragging = false;
+        detaching = false;
         isDraggingTab = false;
         tabEl.classList.remove('dragging');
         tabEl.style.transform = '';
-        if (commit && targetIndex !== origIndex) {
+        tabEl.style.opacity = '';
+        if (commit && wasDetach) {
+          send({ action: 'detach_tab', tabId: tab.id, screenX: Math.round(lastScreenX), screenY: Math.round(lastScreenY) });
+        } else if (commit && targetIndex !== origIndex) {
           send({ action: 'reorder_tab', tabId: tab.id, toIndex: targetIndex });
         } else {
           renderTabs();
@@ -380,7 +403,7 @@
     }
 
     function onCancel() {
-      finishDrag(false);
+      finishDrag(detaching);
     }
 
     window.addEventListener('mousemove', onMove);

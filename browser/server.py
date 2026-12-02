@@ -22,13 +22,27 @@ from .proxy import (
     test_proxy_connection,
 )
 from .chrome_import import import_from_chrome, inspect_chrome_profiles, parse_cookies_file_content
+from .chrome_parity.permissions import PERMISSION_KINDS, SitePermissionsManager
+from .chrome_parity.reader_mode import ReadingListManager
+from .chrome_parity.tab_search import get_task_manager_rows, search_open_and_closed_tabs
 from .extension_bridge import apply_extension_bundle_to_storage, prepare_permanent_extension_dir
+from .media.downloads_manager import DownloadsManager, guess_download_mime
 from .mods import ModManager
 from .page_cache import CompressedPageCache
 from .settings_agent import AgentResponseCache, fetch_available_models, stream_agent_chat
 from .storage import BrowserStorage, normalize_input_to_url
 from .sync_client import sync_login, sync_logout, sync_pull_and_merge, sync_push, sync_register
+from .system.updater import UpdateManager
+from .system.windows_integration import (
+    create_desktop_shortcut,
+    create_start_menu_shortcut,
+    get_integration_status,
+    open_windows_default_apps_settings,
+    register_as_browser,
+    set_autostart_enabled,
+)
 from .translator import add_host_to_translate_blacklist, is_translate_blocked, remove_host_from_translate_blacklist
+from .vault.passwords import PasswordManager, generate_password
 from .win32_window import open_file_native
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -47,6 +61,12 @@ class LocalBrowserServer:
         proxy_router: LocalProxyRouter | None = None,
         page_cache: CompressedPageCache | None = None,
         mod_manager: ModManager | None = None,
+        password_manager: PasswordManager | None = None,
+        downloads_manager: DownloadsManager | None = None,
+        updater: UpdateManager | None = None,
+        permissions_manager: SitePermissionsManager | None = None,
+        reading_list: ReadingListManager | None = None,
+        window_manager: Any = None,
     ):
         self.storage = storage
         self.on_action = on_action
@@ -54,6 +74,12 @@ class LocalBrowserServer:
         self.proxy_router = proxy_router
         self.page_cache = page_cache
         self.mod_manager = mod_manager
+        self.password_manager = password_manager
+        self.downloads_manager = downloads_manager or DownloadsManager(storage)
+        self.updater = updater
+        self.permissions_manager = permissions_manager
+        self.reading_list = reading_list
+        self.window_manager = window_manager
         self.assets_dir = Path(resource_path("assets")).resolve()
         self.wallpapers_dir = (get_data_dir() / "wallpapers").resolve()
         self.wallpapers_dir.mkdir(parents=True, exist_ok=True)
@@ -142,6 +168,50 @@ class LocalBrowserServer:
                     self._handle_agent_stream(self._read_json())
                     return
                 self._handle_api_post(parsed.path, self._read_json())
+
+            def _serve_local_file_with_range(self, target: Path, forced_ctype: str = "") -> None:
+                if not target.is_file():
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                total = target.stat().st_size
+                ctype = forced_ctype or guess_download_mime(str(target))
+                rng = str(self.headers.get("Range") or "").strip()
+                start, end = 0, max(0, total - 1)
+                partial = False
+                if total > 0 and rng.startswith("bytes="):
+                    try:
+                        spec = rng[6:].split(",", 1)[0].strip()
+                        a, b = spec.split("-", 1)
+                        if a:
+                            start = max(0, min(total - 1, int(a)))
+                        if b:
+                            end = max(start, min(total - 1, int(b)))
+                        partial = True
+                    except Exception:
+                        start, end, partial = 0, max(0, total - 1), False
+                length = max(0, end - start + 1) if total > 0 else 0
+                self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(length))
+                if partial:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                if length <= 0:
+                    return
+                try:
+                    with open(target, "rb") as fh:
+                        fh.seek(start)
+                        left = length
+                        while left > 0:
+                            chunk = fh.read(min(65536, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                except Exception:
+                    pass
 
             def _serve_wallpaper_file(self) -> None:
                 s = parent.storage.get_settings()
@@ -286,7 +356,51 @@ class LocalBrowserServer:
                     q = (qs.get("q") or [""])[0]
                     self._send_json({"items": parent.storage.get_bookmarks(q)})
                 elif path == "/api/downloads":
-                    self._send_json({"items": parent.storage.get_downloads(150)})
+                    kind = (qs.get("kind") or [""])[0]
+                    q = (qs.get("q") or [""])[0]
+                    self._send_json({"items": parent.downloads_manager.list_enriched(limit=150, kind=kind, query=q)})
+                elif path == "/api/downloads/meta":
+                    dl_id = (qs.get("id") or [""])[0]
+                    rec = parent.downloads_manager.get_download_record(dl_id)
+                    if not rec:
+                        self._send_json({"error": "not_found"}, 404)
+                    else:
+                        self._send_json(rec)
+                elif path == "/api/downloads/file":
+                    dl_id = (qs.get("id") or [""])[0]
+                    rec = parent.downloads_manager.get_download_record(dl_id)
+                    if not rec or not rec.get("filepath"):
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return
+                    self._serve_local_file_with_range(Path(str(rec["filepath"])))
+                    return
+                elif path == "/api/passwords":
+                    q = (qs.get("q") or [""])[0]
+                    items = parent.password_manager.list_entries(query=q, include_passwords=False) if parent.password_manager else []
+                    self._send_json({"items": items})
+                elif path == "/api/system/status":
+                    self._send_json(get_integration_status())
+                elif path == "/api/updater/status":
+                    st = parent.updater.get_status() if parent.updater else {"status": "idle"}
+                    self._send_json(st)
+                elif path == "/api/permissions":
+                    host = (qs.get("host") or [""])[0]
+                    items = parent.permissions_manager.list_all(host=host) if parent.permissions_manager else []
+                    self._send_json({"items": items, "kinds": PERMISSION_KINDS})
+                elif path == "/api/reading":
+                    items = parent.reading_list.list_items() if parent.reading_list else []
+                    self._send_json({"items": items})
+                elif path == "/api/tabs/search":
+                    q = (qs.get("q") or [""])[0]
+                    if parent.window_manager:
+                        self._send_json(search_open_and_closed_tabs(parent.window_manager, q))
+                    else:
+                        self._send_json({"open": [], "closed": []})
+                elif path == "/api/taskmanager":
+                    if parent.window_manager:
+                        self._send_json(get_task_manager_rows(parent.window_manager))
+                    else:
+                        self._send_json({"telemetry": parent.get_telemetry() if parent.get_telemetry else {}, "tabs": []})
                 elif path == "/api/shortcuts":
                     self._send_json({"items": parent.storage.get_shortcuts()})
                 elif path == "/api/telemetry":
@@ -493,13 +607,25 @@ class LocalBrowserServer:
                     self._send_json({"ok": bool(opened), "path": str(ext_dir)})
                 elif path == "/api/sync/register":
                     proxy_url = parent._get_sync_proxy_url()
-                    res = sync_register(parent.storage, str(body.get("user") or ""), str(body.get("pass") or ""), local_proxy_url=proxy_url)
+                    res = sync_register(
+                        parent.storage,
+                        str(body.get("user") or ""),
+                        str(body.get("pass") or ""),
+                        local_proxy_url=proxy_url,
+                        password_manager=parent.password_manager,
+                    )
                     if res.get("ok") and parent.on_action:
                         parent.on_action("settings_updated", parent.storage.get_settings())
                     self._send_json(res)
                 elif path == "/api/sync/login":
                     proxy_url = parent._get_sync_proxy_url()
-                    res = sync_login(parent.storage, str(body.get("user") or ""), str(body.get("pass") or ""), local_proxy_url=proxy_url)
+                    res = sync_login(
+                        parent.storage,
+                        str(body.get("user") or ""),
+                        str(body.get("pass") or ""),
+                        local_proxy_url=proxy_url,
+                        password_manager=parent.password_manager,
+                    )
                     if res.get("ok") and parent.on_action:
                         parent.on_action("settings_updated", parent.storage.get_settings())
                     self._send_json(res)
@@ -511,9 +637,17 @@ class LocalBrowserServer:
                     self._send_json(res)
                 elif path == "/api/sync/now":
                     proxy_url = parent._get_sync_proxy_url()
-                    pull = sync_pull_and_merge(parent.storage, local_proxy_url=proxy_url)
+                    pull = sync_pull_and_merge(
+                        parent.storage,
+                        local_proxy_url=proxy_url,
+                        password_manager=parent.password_manager,
+                    )
                     if pull.get("ok"):
-                        push = sync_push(parent.storage, local_proxy_url=proxy_url)
+                        push = sync_push(
+                            parent.storage,
+                            local_proxy_url=proxy_url,
+                            password_manager=parent.password_manager,
+                        )
                         if parent.on_action:
                             parent.on_action("settings_updated", parent.storage.get_settings())
                         self._send_json({"ok": bool(push.get("ok")), "error": push.get("error", ""), "settings": parent.storage.get_settings()})
@@ -576,6 +710,110 @@ class LocalBrowserServer:
                     if parent.on_action:
                         parent.on_action("settings_updated", updated)
                     self._send_json({"ok": True, "settings": updated})
+                elif path == "/api/passwords":
+                    if not parent.password_manager:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    try:
+                        saved = parent.password_manager.upsert(
+                            str(body.get("origin") or body.get("url") or ""),
+                            str(body.get("username") or ""),
+                            str(body.get("password") or ""),
+                            title=str(body.get("title") or ""),
+                            notes=str(body.get("notes") or ""),
+                        )
+                        if parent.on_action:
+                            parent.on_action("passwords_changed", {})
+                        self._send_json({"ok": True, "item": saved})
+                    except Exception as exc:
+                        self._send_json({"ok": False, "error": str(exc)}, 400)
+                elif path == "/api/passwords/generate":
+                    pw = generate_password(
+                        length=int(body.get("length") or 18),
+                        use_upper=bool(body.get("upper", True)),
+                        use_lower=bool(body.get("lower", True)),
+                        use_digits=bool(body.get("digits", True)),
+                        use_symbols=bool(body.get("symbols", True)),
+                    )
+                    self._send_json({"ok": True, "password": pw})
+                elif path == "/api/passwords/reveal":
+                    if not parent.password_manager:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    eid = int(body.get("id") or 0)
+                    pw = parent.password_manager.get_decrypted_password(eid)
+                    if pw is None:
+                        self._send_json({"ok": False, "error": "not_found"}, 404)
+                    else:
+                        self._send_json({"ok": True, "password": pw})
+                elif path == "/api/system/register_default":
+                    reg = register_as_browser()
+                    if bool(body.get("create_shortcut", True)):
+                        create_start_menu_shortcut()
+                    if bool(body.get("open_settings", True)):
+                        open_windows_default_apps_settings()
+                    self._send_json({"ok": bool(reg.get("ok")), "reg": reg, "status": get_integration_status()})
+                elif path == "/api/system/open_default_apps":
+                    ok = open_windows_default_apps_settings()
+                    self._send_json({"ok": ok})
+                elif path == "/api/system/autostart":
+                    enabled = bool(body.get("enabled", False))
+                    res = set_autostart_enabled(enabled)
+                    self._send_json({**res, "status": get_integration_status()})
+                elif path == "/api/system/shortcuts":
+                    sm = create_start_menu_shortcut() if body.get("start_menu", True) else {"ok": True}
+                    ds = create_desktop_shortcut() if body.get("desktop", False) else {"ok": True}
+                    self._send_json({"ok": bool(sm.get("ok") and ds.get("ok")), "status": get_integration_status()})
+                elif path == "/api/updater/check":
+                    if not parent.updater:
+                        self._send_json({"status": "error", "error": "unavailable"}, 500)
+                        return
+                    st = parent.updater.check_for_updates(local_proxy_url=parent._get_sync_proxy_url())
+                    self._send_json(st)
+                elif path == "/api/updater/download":
+                    if not parent.updater:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    st = parent.updater.start_download(local_proxy_url=parent._get_sync_proxy_url())
+                    self._send_json(st)
+                elif path == "/api/updater/apply":
+                    if not parent.updater:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    res = parent.updater.apply_downloaded_update(
+                        silent=bool(body.get("silent", True)),
+                        relaunch=bool(body.get("relaunch", True)),
+                    )
+                    self._send_json(res)
+                    if res.get("ok") and res.get("should_exit") and parent.on_action:
+                        parent.on_action("exit_for_update", {})
+                elif path == "/api/permissions":
+                    if not parent.permissions_manager:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    try:
+                        res = parent.permissions_manager.set_decision(
+                            str(body.get("host") or ""),
+                            str(body.get("kind") or ""),
+                            str(body.get("decision") or "ask"),
+                        )
+                        self._send_json({"ok": True, "item": res, "items": parent.permissions_manager.list_all()})
+                    except Exception as exc:
+                        self._send_json({"ok": False, "error": str(exc)}, 400)
+                elif path == "/api/reading":
+                    if not parent.reading_list:
+                        self._send_json({"ok": False, "error": "unavailable"}, 500)
+                        return
+                    if "id" in body and "is_read" in body:
+                        ok = parent.reading_list.set_read(int(body["id"]), bool(body["is_read"]))
+                        self._send_json({"ok": ok, "items": parent.reading_list.list_items()})
+                    else:
+                        item = parent.reading_list.add(
+                            str(body.get("url") or ""),
+                            str(body.get("title") or ""),
+                            str(body.get("favicon") or ""),
+                        )
+                        self._send_json({"ok": True, "item": item, "items": parent.reading_list.list_items()})
                 elif path == "/api/action":
                     act = str(body.get("action", "")).strip()
                     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
@@ -614,6 +852,20 @@ class LocalBrowserServer:
                         if ok and parent.on_action:
                             parent.on_action("mods_changed", {})
                         self._send_json({"ok": ok})
+                        return
+                    if res == "passwords" and item_id.isdigit() and parent.password_manager:
+                        ok = parent.password_manager.delete(int(item_id))
+                        if ok and parent.on_action:
+                            parent.on_action("passwords_changed", {})
+                        self._send_json({"ok": ok})
+                        return
+                    if res == "reading" and item_id.isdigit() and parent.reading_list:
+                        ok = parent.reading_list.delete(int(item_id))
+                        self._send_json({"ok": ok})
+                        return
+                    if res == "permissions" and parent.permissions_manager:
+                        parent.permissions_manager.clear_host(item_id)
+                        self._send_json({"ok": True})
                         return
                 self._send_json({"error": "not_found"}, 404)
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

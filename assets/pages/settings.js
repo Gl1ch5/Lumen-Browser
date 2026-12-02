@@ -12,6 +12,7 @@
     panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === cat));
     if (cat === 'performance') refreshTelemetryAndCache();
     if (cat === 'mods') loadMods();
+    if (cat === 'system') refreshSystemStatus();
   }
 
   navBtns.forEach((btn) => {
@@ -83,6 +84,9 @@
     setSwitch($('bypassLocalSwitch'), settings.proxy_bypass_local !== false);
     setSwitch($('trAutoSwitch'), !!settings.translate_auto);
     setSwitch($('aiCacheSwitch'), settings.ai_cache_enabled !== false);
+    setSwitch($('sysAutoUpdateSwitch'), settings.auto_update_enabled !== false);
+    setSwitch($('sysPasswordsSwitch'), settings.passwords_enabled !== false);
+    setSwitch($('sysPasswordsSyncSwitch'), settings.passwords_sync_enabled !== false);
 
     $('ramModeSelect').value = settings.ram_saver_mode || 'aggressive';
     $('sleepSelect').value = String(settings.sleep_minutes ?? 1);
@@ -144,7 +148,7 @@
       const t = await tr.json();
       const c = await cr.json();
       $('statRamVal').textContent = `${t.total_mb} МБ`;
-      $('statRamSub').textContent = `App ${t.app_mb} + WebView2 ${t.engine_mb} МБ`;
+      $('statRamSub').textContent = `Всего по дереву (${t.process_count || 1} проц. · ${t.windows_count || 1} окн.)`;
       $('statTabsVal').textContent = `${t.tabs_live} / ${t.tabs_total}`;
       $('statCacheVal').textContent = `${c.compressed_mb} МБ`;
       $('statCacheSub').textContent = `Тем: ${c.themes_count} · Снимков: ${c.snapshots_count}${c.saved_pct ? ` (−${c.saved_pct}%)` : ''}`;
@@ -526,6 +530,168 @@
     syncUI();
   });
 
+  // ---- System, Default Browser, Autostart, Updates & Permissions ----
+  let updPollTimer = null;
+
+  function renderUpdateState(st) {
+    if (!st) return;
+    const statusEl = $('sysUpdateStatus');
+    const dlBtn = $('sysDownloadUpdateBtn');
+    const applyBtn = $('sysApplyUpdateBtn');
+    $('sysUpdateDesc').textContent = `Текущая версия: v${st.current_version || '7.0.0'} · Тихое и дельта-обновление`;
+
+    dlBtn.hidden = true;
+    applyBtn.hidden = true;
+
+    if (st.status === 'checking') {
+      statusEl.textContent = 'Проверка обновлений на GitHub...';
+    } else if (st.status === 'up_to_date') {
+      statusEl.textContent = `Установлена актуальная версия (v${st.current_version}).`;
+    } else if (st.status === 'available') {
+      statusEl.textContent = `Доступна новая версия v${st.latest_version}${st.asset_name ? ` (${st.asset_name})` : ''}.`;
+      dlBtn.hidden = !st.download_url;
+    } else if (st.status === 'downloading') {
+      statusEl.textContent = `Загрузка обновления: ${st.percent || 0}%...`;
+      if (!updPollTimer) {
+        updPollTimer = setInterval(async () => {
+          const r = await fetch('/api/updater/status');
+          const s = await r.json();
+          renderUpdateState(s);
+          if (s.status !== 'downloading') {
+            clearInterval(updPollTimer);
+            updPollTimer = null;
+          }
+        }, 700);
+      }
+    } else if (st.status === 'ready') {
+      statusEl.textContent = `Обновление v${st.latest_version} загружено и готово к установке.`;
+      applyBtn.hidden = false;
+    } else if (st.status === 'error') {
+      statusEl.textContent = `Ошибка обновления: ${st.error || 'нет соединения'}`;
+    }
+  }
+
+  async function loadPermissions() {
+    const wrap = $('sysPermsList');
+    if (!wrap) return;
+    try {
+      const r = await fetch('/api/permissions');
+      const d = await r.json();
+      const items = d.items || [];
+      if (!items.length) {
+        wrap.innerHTML = '<div class="setting-desc">Нет сохранённых разрешений для сайтов.</div>';
+        return;
+      }
+      wrap.innerHTML = items.map((it) => `
+        <div class="setting-row" style="padding:8px 0">
+          <div class="setting-info">
+            <div class="setting-name">${LumenPage.esc(it.host)} · ${LumenPage.esc(it.label)}</div>
+            <div class="setting-desc">Решение: ${it.decision === 'allow' ? 'Разрешено' : 'Заблокировано'}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-reset-perm-host="${LumenPage.esc(it.host)}" data-reset-perm-kind="${LumenPage.esc(it.kind)}">Сбросить</button>
+        </div>
+      `).join('');
+      wrap.querySelectorAll('[data-reset-perm-host]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          await fetch('/api/permissions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ host: b.dataset.resetPermHost, kind: b.dataset.resetPermKind, decision: 'ask' }),
+          });
+          loadPermissions();
+        });
+      });
+    } catch (_) {}
+  }
+
+  async function refreshSystemStatus() {
+    try {
+      const [sr, ur] = await Promise.all([fetch('/api/system/status'), fetch('/api/updater/status')]);
+      const sys = await sr.json();
+      const upd = await ur.json();
+      setSwitch($('sysAutostartSwitch'), !!sys.autostart);
+      const defs = sys.defaults || {};
+      const parts = [
+        `http/https: ${defs.is_default ? 'да' : 'нет'}`,
+        `.html: ${defs.html ? 'да' : 'нет'}`,
+        `.pdf: ${defs.pdf ? 'да' : 'нет'}`,
+      ];
+      $('sysDefaultDesc').textContent = `${sys.registered ? 'Зарегистрирован в Windows' : 'Не зарегистрирован'} (${parts.join(', ')})`;
+      $('sysShortcutsDesc').textContent = `Пуск: ${sys.start_menu_shortcut ? 'есть' : 'нет'} · Рабочий стол: ${sys.desktop_shortcut ? 'есть' : 'нет'}`;
+      renderUpdateState(upd);
+      loadPermissions();
+    } catch (_) {}
+  }
+
+  $('sysMakeDefaultBtn').addEventListener('click', async () => {
+    $('sysDefaultDesc').textContent = 'Регистрация ассоциаций и открытие настроек Windows...';
+    const r = await fetch('/api/system/register_default', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ create_shortcut: true, open_settings: true }),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      $('sysDefaultDesc').textContent = 'Ассоциации зарегистрированы. Выберите Lumen Browser в открывшемся окне Windows.';
+      refreshSystemStatus();
+    }
+  });
+
+  $('sysAutostartSwitch').addEventListener('click', async () => {
+    const cur = $('sysAutostartSwitch').classList.contains('on');
+    const r = await fetch('/api/system/autostart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !cur }),
+    });
+    const d = await r.json();
+    if (d.status) setSwitch($('sysAutostartSwitch'), !!d.status.autostart);
+  });
+
+  $('sysStartShortcutBtn').addEventListener('click', async () => {
+    await fetch('/api/system/shortcuts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start_menu: true, desktop: false }),
+    });
+    refreshSystemStatus();
+  });
+
+  $('sysDeskShortcutBtn').addEventListener('click', async () => {
+    await fetch('/api/system/shortcuts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start_menu: false, desktop: true }),
+    });
+    refreshSystemStatus();
+  });
+
+  $('sysAutoUpdateSwitch').addEventListener('click', () => save({ auto_update_enabled: !(settings.auto_update_enabled !== false) }));
+  $('sysPasswordsSwitch').addEventListener('click', () => save({ passwords_enabled: !(settings.passwords_enabled !== false) }));
+  $('sysPasswordsSyncSwitch').addEventListener('click', () => save({ passwords_sync_enabled: !(settings.passwords_sync_enabled !== false) }));
+  $('sysOpenPasswordsBtn').addEventListener('click', () => LumenPage.action('open_internal', { page: 'passwords' }));
+  $('sysRefreshPermsBtn').addEventListener('click', loadPermissions);
+
+  $('sysCheckUpdateBtn').addEventListener('click', async () => {
+    $('sysUpdateStatus').textContent = 'Проверка релизов GitHub...';
+    const r = await fetch('/api/updater/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    renderUpdateState(await r.json());
+  });
+  $('sysDownloadUpdateBtn').addEventListener('click', async () => {
+    const r = await fetch('/api/updater/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    renderUpdateState(await r.json());
+  });
+  $('sysApplyUpdateBtn').addEventListener('click', async () => {
+    $('sysUpdateStatus').textContent = 'Запуск тихого обновления и перезапуск...';
+    const r = await fetch('/api/updater/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ silent: true, relaunch: true }),
+    });
+    const d = await r.json();
+    if (!d.ok) $('sysUpdateStatus').textContent = d.error || 'Не удалось применить обновление';
+  });
+
   window.addEventListener('lumen-theme', (e) => {
     settings.theme = e.detail.theme;
     settings.color_mode = e.detail.colorMode;
@@ -535,5 +701,6 @@
   syncUI();
   refreshTelemetryAndCache();
   loadMods();
+  refreshSystemStatus();
   setInterval(refreshTelemetryAndCache, 4000);
 })();

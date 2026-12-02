@@ -36,27 +36,40 @@ A fast, ultra-minimalist single-row desktop browser for Windows 11 built on Pyth
   - Supports **HTTP**, **HTTPS**, **SOCKS4/4a**, and **SOCKS5** via an in-process async IOCP router (`127.0.0.1`) with instant toggling, CIDR/wildcard bypass rules, and immediate drop of stale tunnels.
 - **Built-in Power Tools (`Tools` button)**:
   - **Cookie Extractor** (inspect, copy JSON or Netscape `cookies.txt`), **YouTube SponsorBlock**, **Tracker Blocker**, **Unlock Copy & Right-Click**, **Picture-in-Picture**, and live **RAM telemetry / Free idle**.
-- **Low-RAM Engine**: shared WebView2 environment, lazy session restore (`0 MB` for background tabs until clicked), automatic `TrySuspendAsync` tab sleeping, and deep tab unloading.
+- **Low-RAM Engine & Unified Task Manager Grouping**: shared WebView2 environment, lazy session restore (`0 MB` for background tabs until clicked), automatic `TrySuspendAsync` tab sleeping, deep tab unloading, Win32 AppUserModelID + Job Object lifecycle, and `--onedir` installer layout so Windows Task Manager groups Lumen Browser and all child WebView2 processes under one **Lumen Browser** entry showing total combined RAM.
+- **Native Windows Installer (`LumenBrowserSetup.exe`), Default Browser, Autostart & Auto-Updater**:
+  - Registers HKCU file/protocol handlers (`http://`, `https://`, `.html`, `.htm`, `.mhtml`, `.pdf`, `.svg`, `.webp`, `.avif`), Start Menu / Desktop shortcuts, optional Windows logon autostart, and Uninstall entry (no UAC admin required).
+  - Checks GitHub Releases automatically with delta/silent updates (`--silent --update`).
+- **Multi-Window, Tab Tear-Off & Single-Instance IPC**:
+  - Drag any tab outside the tab strip (or right-click -> *Move to New Window*) to tear it off into a fresh browser window while preserving the live WebView2 session.
+  - External links and `.html`/`.pdf` files opened from Windows route via authenticated localhost IPC directly into the running window.
+- **Password Manager (`lumen://passwords`) & E2E Sync**:
+  - Windows DPAPI-encrypted local vault, AES-256-GCM end-to-end encrypted cloud sync, built-in strong password generator, and automatic form capture/autofill.
+- **Advanced Downloads, Built-in PDF/Media Viewer (`lumen://viewer`) & Crash Recovery**:
+  - Live download speed and ETA, category filters (PDF/Docs, Media, Archives, Programs), inline preview for PDF/images/video/audio/text with HTTP Range streaming.
+  - Automatic renderer crash recovery (`ProcessFailed`) that preserves scroll position and non-password form inputs with crash-loop protection.
+- **Chrome-Parity Built-ins**:
+  - Per-site permissions manager (camera, microphone, geolocation, notifications, clipboard), Reader Mode & Reading List (`lumen://reading`), Tab Search (`Ctrl+Shift+A`), Browser Task Manager (`Shift+Esc`, `lumen://taskmanager`), and 1-click PNG viewport screenshots.
 
 ## Shortcuts
 
-- `Ctrl+T` New tab | `Ctrl+Shift+N` Private tab | `Ctrl+W` Close tab | `Ctrl+Shift+T` Reopen closed tab
-- `Ctrl+L` / `Alt+D` Address bar | `Ctrl+F` Find in page | `Ctrl+D` Bookmark
-- `Ctrl+H` History | `Ctrl+J` Downloads | `Ctrl+B` Bookmarks | `Ctrl+,` Settings
+- `Ctrl+T` New tab | `Ctrl+N` New window | `Ctrl+Shift+N` Private tab | `Ctrl+W` Close tab | `Ctrl+Shift+T` Reopen closed tab
+- `Ctrl+L` / `Alt+D` Address bar | `Ctrl+F` Find in page | `Ctrl+D` Bookmark | `Ctrl+Shift+A` Tab Search
+- `Ctrl+H` History | `Ctrl+J` Downloads | `Ctrl+B` Bookmarks | `Ctrl+Shift+P` Passwords | `Ctrl+,` Settings | `Shift+Esc` Task Manager
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` / `Ctrl+1..9` Switch tabs
 - `Ctrl+R` / `F5` Reload | `Alt+Left/Right` Back/Forward | `Ctrl++/-/0` Zoom | `F11` Fullscreen | `F12` DevTools
 
-## Run from Source / Build EXE
+## Run from Source / Build Installer & EXE
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-Build standalone `dist/LumenBrowser.exe`:
+Build `dist/LumenBrowserSetup.exe`, `dist/LumenBrowser-update.zip`, and portable `dist/LumenBrowser.exe`:
 
-```bat
-build.bat
+```bash
+python installer/build_release.py
 ```
 
 Tests:
@@ -87,3 +100,13 @@ python tests/test_hidden_gui.py source
 - **Адаптивная тема под сайт, авто-тёмный режим и шрифт сайта**: подстраивает цвет панели под шапку сайта с проверкой контраста, затемняет светлые сайты (например, Gmail) без инверсии картинок и при желании подхватывает шрифт сайта.
 - **Встроенный прокси и мгновенный чёрный список**: HTTP, HTTPS, SOCKS4/4a и SOCKS5 через локальный асинхронный роутер без перезапуска браузера, с обходом по доменам, маскам (`*.ru`) и подсетям (`192.168.0.0/16`).
 - **Инструменты (`Tools`) и экономия памяти**: **Cookie Extractor** (JSON / `cookies.txt`), **YouTube SponsorBlock**, **Tracker Blocker**, **Разблокировка копирования/ПКМ**, **PiP**, ленивое восстановление вкладок (`0 MB` до клика), авто-сон и глубокая выгрузка неактивных вкладок.
+- **Установщик (`LumenBrowserSetup.exe`), автозапуск, браузер по умолчанию и автообновление**:
+  - Устанавливает `--onedir` сборку без прав администратора, чтобы в Диспетчере задач Windows отображался единый **Lumen Browser** с общим расходом ОЗУ всех подпроцессов WebView2 (без дублей bootloader и без зависающих фоновых процессов благодаря AppUserModelID и Job Object).
+  - Регистрирует ассоциации для `http://`, `https://`, `.html`, `.htm`, `.pdf`, `.svg`, `.webp`, создаёт ярлыки в Пуск и на рабочем столе, настраивает автозапуск при входе в Windows и проверяет обновления на GitHub Releases с дельта/тихой установкой.
+- **Несколько окон, отрыв вкладок и перехват внешних ссылок**:
+  - Перетащите вкладку вниз за пределы панели вкладок (или через ПКМ -> *Move to New Window*), чтобы вынести её в новое окно без потери сессии; ссылки из Telegram/Discord и локальные `.html`/`.pdf` открываются прямо в уже запущенном окне по single-instance IPC.
+- **Менеджер паролей (`lumen://passwords`)**: локальное шифрование Windows DPAPI, E2E-синхронизация AES-256-GCM, генератор паролей, автозаполнение и автосохранение в формах входа.
+- **Продвинутые загрузки, встроенный просмотр PDF/медиа (`lumen://viewer`) и crash-recovery**:
+  - Фильтры, поиск, скорость и ETA, встроенный предпросмотр PDF, картинок, видео и аудио с HTTP Range.
+  - Восстановление упавшей вкладки (`ProcessFailed`) с сохранением позиции прокрутки и заполненных полей форм (кроме паролей) и защитой от цикла падений.
+- **Полная замена Chrome**: менеджер разрешений сайтов (камера, микрофон, гео, уведомления), режим чтения и список для чтения (`lumen://reading`), поиск по вкладкам (`Ctrl+Shift+A`), диспетчер задач (`Shift+Esc`, `lumen://taskmanager`) и скриншоты PNG в 1 клик.

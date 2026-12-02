@@ -16,7 +16,13 @@ from System.Threading.Tasks import Task, TaskScheduler
 import Microsoft.Web.WebView2.Core as WVCore
 from Microsoft.Web.WebView2.WinForms import WebView2
 
+from .chrome_parity.permissions import normalize_permission_kind
 from .context_menu import attach_context_menu
+from .media.crash_recovery import (
+    CRASH_STATE_TRACKER_JS,
+    build_crash_fallback_html,
+    build_restore_state_js,
+)
 from .memory import is_blocked_tracker_url
 from .proxy import extract_host
 from .ram_optimizer import YOUTUBE_RAM_DIET_JS, is_youtube_bloat_url
@@ -31,6 +37,11 @@ from .translator import (
     add_host_to_translate_blacklist,
     maybe_auto_translate_tab,
     restore_tab_original,
+)
+from .vault.passwords import (
+    PASSWORD_AUTOFILL_JS,
+    build_autofill_push_js,
+    generate_password,
 )
 
 SITE_THEME_SAMPLER_JS = r"""
@@ -304,6 +315,10 @@ INTERNAL_PAGES = {
     "history": "pages/history.html",
     "downloads": "pages/downloads.html",
     "bookmarks": "pages/bookmarks.html",
+    "passwords": "pages/passwords.html",
+    "reading": "pages/reading.html",
+    "taskmanager": "pages/taskmanager.html",
+    "viewer": "pages/viewer.html",
     "settings": "pages/settings.html",
     "welcome": "pages/welcome.html",
 }
@@ -313,6 +328,10 @@ INTERNAL_TITLES = {
     "history": "History",
     "downloads": "Downloads",
     "bookmarks": "Bookmarks",
+    "passwords": "Пароли",
+    "reading": "Список для чтения",
+    "taskmanager": "Диспетчер задач",
+    "viewer": "Предпросмотр",
     "settings": "Settings",
     "welcome": "Настройка Lumen",
 }
@@ -390,6 +409,24 @@ class BrowserTab:
 
     def is_internal(self) -> bool:
         return self.url.startswith("lumen://")
+
+    def reattach_to_app(self, new_app: "BrowserApp") -> None:
+        """Re-parent this tab (including its live WebView2 control) into another BrowserApp window."""
+        self.app = new_app
+        if self.webview is not None and not self._disposed:
+            try:
+                if self.webview.Parent is not None:
+                    self.webview.Parent.Controls.Remove(self.webview)
+                self.webview.Dock = WinForms.DockStyle.Fill
+                new_app.content_panel.Controls.Add(self.webview)
+                self.webview.BringToFront()
+                self.webview.Visible = True
+                self.apply_color_scheme()
+            except Exception:
+                logger.exception("reattach_to_app failed; will recreate WebView2 on activate")
+                self.webview = None
+                self.core = None
+                self._ready = False
 
     def to_state_dict(self) -> dict[str, Any]:
         return {
@@ -510,6 +547,10 @@ class BrowserTab:
         core.DownloadStarting += self._on_download_starting
         core.ProcessFailed += self._on_process_failed
         core.WebMessageReceived += self._on_web_message
+        try:
+            core.PermissionRequested += self._on_permission_requested
+        except Exception:
+            pass
         attach_context_menu(self)
         self._install_early_dom_hook()
         self.app.flush_pending_cookies(core)
@@ -1269,9 +1310,46 @@ class BrowserTab:
                     self.apply_page_mods()
                     self.apply_sponsorblock()
                     maybe_auto_translate_tab(self)
+                    self._install_page_assistants()
+                    self._maybe_restore_crash_state()
             except Exception:
                 pass
         self.app.emit_state()
+
+    def _install_page_assistants(self) -> None:
+        if self.core is None or self._disposed or self.is_internal():
+            return
+        try:
+            self.core.ExecuteScriptAsync(CRASH_STATE_TRACKER_JS)
+        except Exception:
+            pass
+        if not self.private and self.app.settings.get("passwords_enabled", True):
+            try:
+                self.core.ExecuteScriptAsync(PASSWORD_AUTOFILL_JS)
+                self.push_saved_passwords()
+            except Exception:
+                pass
+
+    def push_saved_passwords(self) -> None:
+        if self.core is None or self._disposed or self.is_internal() or self.private:
+            return
+        try:
+            creds = self.app.password_manager.get_for_url(self.url)
+            self.core.ExecuteScriptAsync(build_autofill_push_js(creds))
+        except Exception:
+            pass
+
+    def _maybe_restore_crash_state(self) -> None:
+        if self.core is None or self._disposed:
+            return
+        snap = self.app.crash_recovery.consume_pending_restore(self.id, self.url)
+        if not snap:
+            return
+        try:
+            self.core.ExecuteScriptAsync(build_restore_state_js(snap))
+            self.app.show_page_toast("Вкладка восстановлена после сбоя (позиция и формы сохранены)", duration_ms=4200)
+        except Exception:
+            pass
     def _on_source_changed(self, sender: Any, args: Any) -> None:
         if self.core is not None:
             try:
@@ -1425,10 +1503,99 @@ class BrowserTab:
                     self.app.apply_updated_settings(self.app.storage.update_settings({"translate_blacklist": new_bl}))
                     self.app.show_page_toast(f"{host} добавлен в исключения переводчика")
                 restore_tab_original(self)
+            return
+        if msg.get("__lumen") == "page_state":
+            if not self.private and not self.is_internal():
+                self.app.crash_recovery.update_state(
+                    self.id,
+                    str(msg.get("url") or self.url),
+                    int(msg.get("scrollX") or 0),
+                    int(msg.get("scrollY") or 0),
+                    msg.get("forms") if isinstance(msg.get("forms"), list) else [],
+                )
+            return
+        if msg.get("__lumen") == "password_generate":
+            if self.core is not None:
+                pw = generate_password(18)
+                try:
+                    self.core.ExecuteScriptAsync(
+                        f"if (window.__lumenFillGeneratedPassword) window.__lumenFillGeneratedPassword({json.dumps(pw)});"
+                    )
+                    self.app.show_page_toast("Сгенерирован надёжный пароль")
+                except Exception:
+                    pass
+            return
+        if msg.get("__lumen") == "password_capture":
+            if self.private or not self.app.settings.get("passwords_enabled", True):
+                return
+            origin = str(msg.get("origin") or msg.get("url") or self.url)
+            username = str(msg.get("username") or "").strip()
+            password = str(msg.get("password") or "")
+            title = str(msg.get("title") or self.title or "")
+            if not password or len(password) < 2:
+                return
+            if self.app.password_manager.is_never_saved(origin):
+                return
+            if self.app.password_manager.has_exact_credential(origin, username, password):
+                return
+            self.app.show_overlay(
+                "password_save",
+                data={
+                    "origin": origin,
+                    "host": extract_host(origin),
+                    "username": username,
+                    "password": password,
+                    "title": title,
+                },
+            )
+            return
+
+    def _on_permission_requested(self, sender: Any, args: Any) -> None:
+        try:
+            uri = str(args.Uri or self.url or "")
+            kind = normalize_permission_kind(args.PermissionKind)
+            decision = self.app.permissions_manager.get_decision(uri, kind)
+            if decision == "allow":
+                args.State = WVCore.CoreWebView2PermissionState.Allow
+            elif decision == "deny":
+                args.State = WVCore.CoreWebView2PermissionState.Deny
+        except Exception:
+            logger.debug("PermissionRequested handler failed", exc_info=True)
+
     def _on_process_failed(self, sender: Any, args: Any) -> None:
-        logger.warning("WebView2 process failed on tab %s; recovering", self.id)
+        kind_str = str(getattr(args, "ProcessFailedKind", "RenderProcessExited"))
+        logger.warning("WebView2 process failed (%s) on tab %s; recovering", kind_str, self.id)
+        plan = self.app.crash_recovery.record_crash_and_prepare_restore(self.id, self.url)
+        target_url = str(plan.get("url") or self.url or "lumen://newtab")
+
+        if not plan.get("can_auto_recover", True):
+            try:
+                if self.core is not None:
+                    self.core.NavigateToString(build_crash_fallback_html(target_url, kind_str))
+            except Exception:
+                pass
+            return
+
+        # For full browser-process crash, recreate the WebView2 control cleanly
+        if "browserprocessexited" in kind_str.lower():
+            try:
+                if self.webview is not None:
+                    self.app.content_panel.Controls.Remove(self.webview)
+                    self.webview.Dispose()
+            except Exception:
+                pass
+            self.webview = None
+            self.core = None
+            self._ready = False
+            self.url = target_url
+            self.ensure_created(visible=(self.app.active_tab is self))
+            return
+
         try:
             if self.core is not None:
                 self.core.Reload()
         except Exception:
-            pass
+            try:
+                self.navigate(target_url)
+            except Exception:
+                pass

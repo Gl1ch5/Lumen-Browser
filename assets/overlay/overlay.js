@@ -107,14 +107,22 @@
     const adaptiveLabel = data.adaptive !== false ? 'On' : 'Off';
     const adLabel = data.adblock ? 'On' : 'Off';
     const pxLabel = px.enabled && px.configured ? `On (${String(px.type || 'socks5').toUpperCase()})` : 'Off';
+    const updBtn = data.updateAvailable
+      ? `<button class="menu-item" data-cmd="updates"><span class="menu-icon">${I('download')}</span><span class="menu-label">Update available (v${escHtml(data.latestVersion || '')})</span><span class="menu-sub">Install</span></button><div class="menu-sep"></div>`
+      : '';
     root.innerHTML = `
       <div class="menu-list">
+        ${updBtn}
         <button class="menu-item" data-cmd="new_tab"><span class="menu-icon">${I('plus')}</span><span class="menu-label">New Tab</span><span class="menu-sub">Ctrl+T</span></button>
+        <button class="menu-item" data-cmd="new_window"><span class="menu-icon">${I('theme')}</span><span class="menu-label">New Window</span><span class="menu-sub">Ctrl+N</span></button>
         <button class="menu-item" data-cmd="new_private_tab"><span class="menu-icon">${I('private')}</span><span class="menu-label">New Private Tab</span><span class="menu-sub">Ctrl+Shift+N</span></button>
         <div class="menu-sep"></div>
         <button class="menu-item" data-cmd="history"><span class="menu-icon">${I('history')}</span><span class="menu-label">History</span><span class="menu-sub">Ctrl+H</span></button>
         <button class="menu-item" data-cmd="bookmarks"><span class="menu-icon">${I('star')}</span><span class="menu-label">Bookmarks</span><span class="menu-sub">Ctrl+B</span></button>
         <button class="menu-item" data-cmd="downloads"><span class="menu-icon">${I('download')}</span><span class="menu-label">Downloads</span><span class="menu-sub">Ctrl+J</span></button>
+        <button class="menu-item" data-cmd="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">Passwords</span><span class="menu-sub">Ctrl+Shift+P</span></button>
+        <button class="menu-item" data-cmd="reading_list"><span class="menu-icon">${I('folder')}</span><span class="menu-label">Reading List</span></button>
+        <button class="menu-item" data-cmd="tab_search"><span class="menu-icon">${I('search')}</span><span class="menu-label">Search Tabs</span><span class="menu-sub">Ctrl+Shift+A</span></button>
         <div class="menu-sep"></div>
         <div class="zoom-row">
           <span>Zoom</span>
@@ -126,6 +134,7 @@
         </div>
         <button class="menu-item" data-cmd="find"><span class="menu-icon">${I('search')}</span><span class="menu-label">Find in Page</span><span class="menu-sub">Ctrl+F</span></button>
         <button class="menu-item" data-cmd="print"><span class="menu-icon">${I('folder')}</span><span class="menu-label">Print / Save PDF</span><span class="menu-sub">Ctrl+P</span></button>
+        <button class="menu-item" data-cmd="taskmanager"><span class="menu-icon">${I('shield')}</span><span class="menu-label">Task Manager</span><span class="menu-sub">Shift+Esc</span></button>
         <div class="menu-sep"></div>
         <button class="menu-item" data-cmd="switch_theme"><span class="menu-icon">${I('theme')}</span><span class="menu-label">Style: ${themeLabel}</span><span class="menu-sub">Switch</span></button>
         <button class="menu-item" data-cmd="switch_color_mode"><span class="menu-icon">${I('sun')}</span><span class="menu-label">Theme: ${modeLabel}</span><span class="menu-sub">Toggle</span></button>
@@ -151,11 +160,13 @@
     const I = (name) => window.LumenIcons.get(name, theme);
     const tab = data.tab || {};
     const canReopen = !!data.canReopen;
+    const canDetach = data.canDetach !== false;
 
     root.innerHTML = `
       <div class="menu-list">
         <button class="menu-item" data-tcmd="reload"><span class="menu-icon">${I('reload')}</span><span class="menu-label">Reload</span></button>
         <button class="menu-item" data-tcmd="duplicate"><span class="menu-icon">${I('plus')}</span><span class="menu-label">Duplicate Tab</span></button>
+        <button class="menu-item" data-tcmd="detach" ${canDetach ? '' : 'disabled'}><span class="menu-icon">${I('theme')}</span><span class="menu-label">Move to New Window</span></button>
         <button class="menu-item" data-tcmd="pin"><span class="menu-icon">${I('pin')}</span><span class="menu-label">${tab.pinned ? 'Unpin Tab' : 'Pin Tab'}</span></button>
         <button class="menu-item" data-tcmd="mute"><span class="menu-icon">${I(tab.muted ? 'audio' : 'muted')}</span><span class="menu-label">${tab.muted ? 'Unmute Tab' : 'Mute Tab'}</span></button>
         <button class="menu-item" data-tcmd="sleep"><span class="menu-icon">${I('sleep')}</span><span class="menu-label">Sleep Tab (Free RAM)</span></button>
@@ -256,19 +267,28 @@
       ? '<div class="dl-empty">No recent downloads</div>'
       : items.slice(0, 6).map((d) => {
           const pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.received_bytes / d.total_bytes) * 100)) : (d.state === 'completed' ? 100 : 0);
+          const speedTxt = d.state === 'in_progress' && d.speed_bps > 0
+            ? ` · ${fmtBytes(d.speed_bps)}/s${d.eta_sec ? ` · ${d.eta_sec}s` : ''}`
+            : '';
           const statusText = d.state === 'completed'
             ? fmtBytes(d.total_bytes || d.received_bytes)
             : d.state === 'in_progress'
-              ? `${fmtBytes(d.received_bytes)}${d.total_bytes ? ' / ' + fmtBytes(d.total_bytes) : ''}`
+              ? `${fmtBytes(d.received_bytes)}${d.total_bytes ? ' / ' + fmtBytes(d.total_bytes) : ''}${speedTxt}`
               : d.state;
+          const previewBtn = d.previewable
+            ? `<button class="mini-btn" data-dl="preview" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Preview</button>`
+            : '';
           const actions = d.state === 'in_progress'
             ? `<button class="mini-btn" data-dl="pause" data-id="${escHtml(d.id)}">Pause</button>
                <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">Cancel</button>`
             : d.state === 'paused'
               ? `<button class="mini-btn" data-dl="resume" data-id="${escHtml(d.id)}">Resume</button>
                  <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">Cancel</button>`
-              : `<button class="mini-btn" data-dl="open" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Open</button>
-                 <button class="mini-btn" data-dl="reveal" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Folder</button>`;
+              : d.state === 'interrupted'
+                ? `<button class="mini-btn" data-dl="retry" data-id="${escHtml(d.id)}" data-url="${escHtml(d.url || '')}">Retry</button>`
+                : `${previewBtn}
+                   <button class="mini-btn" data-dl="open" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Open</button>
+                   <button class="mini-btn" data-dl="reveal" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Folder</button>`;
           return `
             <div class="dl-item">
               <div class="dl-top">
@@ -305,6 +325,7 @@
           cmd: btn.dataset.dl,
           id: btn.dataset.id,
           filepath: btn.dataset.path || '',
+          url: btn.dataset.url || '',
         });
       });
     });
@@ -467,7 +488,20 @@
           <span class="menu-icon">${I('pip')}</span>
           <span class="menu-label">Picture-in-Picture</span>
         </button>
+        <button class="menu-item" data-tool="reader_mode" ${isExt ? '' : 'disabled'}>
+          <span class="menu-icon">${I('folder')}</span>
+          <span class="menu-label">Reader Mode</span>
+        </button>
+        <button class="menu-item" data-tool="add_reading_list" ${isExt ? '' : 'disabled'}>
+          <span class="menu-icon">${I('star')}</span>
+          <span class="menu-label">Save to Reading List</span>
+        </button>
+        <button class="menu-item" data-tool="screenshot">
+          <span class="menu-icon">${I('image')}</span>
+          <span class="menu-label">Save Screenshot (PNG)</span>
+        </button>
         <div class="menu-sep"></div>
+        <button class="menu-item" data-tool="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">Password Manager</span></button>
         <button class="menu-item" data-tool="devtools"><span class="menu-icon">${I('settings')}</span><span class="menu-label">Developer Tools</span><span class="menu-sub">F12</span></button>
         <button class="menu-item" data-tool="proxy_settings"><span class="menu-icon">${I('proxy')}</span><span class="menu-label">Proxy settings</span></button>
         <div class="ram-footer">
@@ -543,6 +577,145 @@
     syncHeight(2);
   }
 
+  // ---- 9. Save Password Prompt ----
+  function renderPasswordSave(data) {
+    const host = data.host || '';
+    const origin = data.origin || '';
+    const title = data.title || host;
+    let shown = false;
+    root.innerHTML = `
+      <div class="proxy-popover">
+        <div class="proxy-head">
+          <div class="proxy-title-group">
+            <div class="proxy-title">Сохранить пароль?</div>
+            <div class="proxy-sub">${escHtml(host)} · DPAPI шифрование</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">
+          <input id="pwSaveUser" class="find-input" type="text" value="${escHtml(data.username || '')}" placeholder="Логин или email" style="width:100%;height:30px;padding:0 8px;border:1px solid var(--border-hairline);border-radius:6px" />
+          <div style="display:flex;gap:6px">
+            <input id="pwSavePass" class="find-input" type="password" value="${escHtml(data.password || '')}" placeholder="Пароль" style="flex:1;height:30px;padding:0 8px;border:1px solid var(--border-hairline);border-radius:6px" />
+            <button type="button" id="pwToggleVis" class="mini-btn">Показать</button>
+          </div>
+        </div>
+        <div class="cookies-actions">
+          <button type="button" class="proxy-action-btn primary" id="pwDoSave">Сохранить</button>
+          <button type="button" class="proxy-action-btn" id="pwNever">Никогда</button>
+          <button type="button" class="proxy-action-btn" id="pwDismiss">Позже</button>
+        </div>
+      </div>
+    `;
+    const passIn = document.getElementById('pwSavePass');
+    const visBtn = document.getElementById('pwToggleVis');
+    visBtn.addEventListener('click', () => {
+      shown = !shown;
+      passIn.type = shown ? 'text' : 'password';
+      visBtn.textContent = shown ? 'Скрыть' : 'Показать';
+    });
+    document.getElementById('pwDoSave').addEventListener('click', () => {
+      send({
+        action: 'password_cmd',
+        cmd: 'save',
+        origin,
+        title,
+        username: document.getElementById('pwSaveUser').value.trim(),
+        password: passIn.value,
+      });
+    });
+    document.getElementById('pwNever').addEventListener('click', () => {
+      send({ action: 'password_cmd', cmd: 'never', origin });
+    });
+    document.getElementById('pwDismiss').addEventListener('click', () => {
+      send({ action: 'dismiss' });
+    });
+    syncHeight(4);
+  }
+
+  // ---- 10. Tab Search (Ctrl+Shift+A) ----
+  function renderTabSearch(initData) {
+    root.innerHTML = `
+      <div class="cookies-popover">
+        <div class="cookies-header" style="gap:6px">
+          <input id="tabSearchInput" class="find-input" type="text" placeholder="Поиск по открытым и закрытым вкладкам..." style="flex:1;height:30px;padding:0 8px;border:1px solid var(--border-hairline);border-radius:6px" />
+        </div>
+        <div id="tabSearchList" class="cookies-list" style="max-height:320px"></div>
+      </div>
+    `;
+    const input = document.getElementById('tabSearchInput');
+    const listEl = document.getElementById('tabSearchList');
+
+    function draw(data) {
+      const openTabs = (data && data.open) || [];
+      const closedTabs = (data && data.closed) || [];
+      const parts = [];
+      if (openTabs.length) {
+        parts.push('<div class="proxy-sub" style="padding:4px 6px">Открытые вкладки</div>');
+        openTabs.forEach((t) => {
+          const tag = t.active ? 'Активна' : (t.discarded ? 'Выгружена' : (t.sleeping ? 'Спит' : ''));
+          parts.push(`
+            <button class="suggest-item" data-ts-tab="${escHtml(t.tabId)}" data-ts-win="${t.windowIndex || 0}">
+              <span class="suggest-text">
+                <span class="suggest-title">${escHtml(t.title || t.url)}</span>
+                <span class="suggest-url">${escHtml(t.url)}${tag ? ' · ' + tag : ''}</span>
+              </span>
+            </button>
+          `);
+        });
+      }
+      if (closedTabs.length) {
+        parts.push('<div class="proxy-sub" style="padding:6px 6px 4px">Недавно закрытые</div>');
+        closedTabs.forEach((c) => {
+          parts.push(`
+            <button class="suggest-item" data-ts-url="${escHtml(c.url)}">
+              <span class="suggest-text">
+                <span class="suggest-title">${escHtml(c.title || c.url)}</span>
+                <span class="suggest-url">${escHtml(c.url)}</span>
+              </span>
+            </button>
+          `);
+        });
+      }
+      if (!parts.length) {
+        parts.push('<div class="dl-empty">Ничего не найдено</div>');
+      }
+      listEl.innerHTML = parts.join('');
+      listEl.querySelectorAll('[data-ts-tab]').forEach((b) => {
+        b.addEventListener('click', () => {
+          send({ action: 'tab_search_select', tabId: b.dataset.tsTab, windowIndex: Number(b.dataset.tsWin || 0) });
+        });
+      });
+      listEl.querySelectorAll('[data-ts-url]').forEach((b) => {
+        b.addEventListener('click', () => {
+          send({ action: 'tab_search_select', url: b.dataset.tsUrl });
+        });
+      });
+      syncHeight(4);
+    }
+
+    let tmr = null;
+    input.addEventListener('input', () => {
+      clearTimeout(tmr);
+      tmr = setTimeout(async () => {
+        try {
+          const r = await fetch(`/api/tabs/search?q=${encodeURIComponent(input.value.trim())}`);
+          draw(await r.json());
+        } catch (_) {}
+      }, 60);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        send({ action: 'dismiss' });
+      } else if (e.key === 'Enter') {
+        const first = listEl.querySelector('.suggest-item');
+        if (first) first.click();
+      }
+    });
+
+    draw(initData || { open: [], closed: [] });
+    setTimeout(() => input.focus(), 20);
+  }
+
   // ---- Incoming Python Messages ----
   if (window.chrome && window.chrome.webview) {
     window.chrome.webview.addEventListener('message', (ev) => {
@@ -560,6 +733,8 @@
         else if (msg.mode === 'proxy') renderProxy(msg.data || {});
         else if (msg.mode === 'tools') renderTools(msg.data || {});
         else if (msg.mode === 'cookies') renderCookies(msg.data || {});
+        else if (msg.mode === 'password_save') renderPasswordSave(msg.data || {});
+        else if (msg.mode === 'tab_search') renderTabSearch(msg.data || {});
         else if (msg.mode === 'page_context' && window.LumenContextMenu) {
           window.LumenContextMenu.render(root, msg.data || {}, theme, send, syncHeight);
         }

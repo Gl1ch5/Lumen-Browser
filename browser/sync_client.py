@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .storage import BrowserStorage
+from .vault.passwords import dpapi_decrypt, dpapi_encrypt
+
+if TYPE_CHECKING:
+    from .vault.passwords import PasswordManager
 
 logger = logging.getLogger("lumen.sync")
 
@@ -86,7 +91,35 @@ def _base_url(settings: dict[str, Any]) -> str:
     return u or DEFAULT_SYNC_URL
 
 
-def export_sync_payload(storage: BrowserStorage) -> dict[str, Any]:
+def _store_vault_secret(storage: BrowserStorage, user: str, password: str) -> None:
+    if not user or not password:
+        return
+    try:
+        raw = f"lumen-e2e:{user.strip().lower()}:{password}".encode("utf-8")
+        enc = base64.b64encode(dpapi_encrypt(raw)).decode("ascii")
+        storage.update_settings({"sync_vault_key_dpapi": enc})
+    except Exception:
+        logger.debug("Failed saving DPAPI vault sync key", exc_info=True)
+
+
+def _load_vault_secret(storage: BrowserStorage) -> str:
+    s = storage.get_settings()
+    b64 = str(s.get("sync_vault_key_dpapi") or "").strip()
+    if b64:
+        try:
+            return dpapi_decrypt(base64.b64decode(b64)).decode("utf-8")
+        except Exception:
+            pass
+    # Fallback deterministic secret for already-logged-in sessions without password re-entry
+    user = str(s.get("sync_user") or "").strip().lower()
+    token = str(s.get("sync_token") or "").strip()
+    return f"lumen-token:{user}:{token}" if (user and token) else ""
+
+
+def export_sync_payload(
+    storage: BrowserStorage,
+    password_manager: "PasswordManager | None" = None,
+) -> dict[str, Any]:
     s = storage.get_settings()
     portable_settings = {k: s[k] for k in _SYNCABLE_SETTING_KEYS if k in s}
     bookmarks = [
@@ -101,17 +134,28 @@ def export_sync_payload(storage: BrowserStorage) -> dict[str, Any]:
         {"url": h["url"], "title": h.get("title", ""), "favicon": h.get("favicon", "")}
         for h in storage.get_history(limit=150)
     ]
-    return {
-        "v": 1,
+    payload: dict[str, Any] = {
+        "v": 2,
         "exported_at": int(time.time()),
         "settings": portable_settings,
         "bookmarks": bookmarks,
         "shortcuts": shortcuts,
         "history": history,
     }
+    if password_manager is not None and s.get("passwords_sync_enabled", True):
+        secret = _load_vault_secret(storage)
+        if secret:
+            enc_vault = password_manager.export_encrypted_sync(secret)
+            if enc_vault:
+                payload["encrypted_passwords"] = enc_vault
+    return payload
 
 
-def merge_sync_payload(storage: BrowserStorage, remote_data: dict[str, Any]) -> dict[str, Any]:
+def merge_sync_payload(
+    storage: BrowserStorage,
+    remote_data: dict[str, Any],
+    password_manager: "PasswordManager | None" = None,
+) -> dict[str, Any]:
     if not isinstance(remote_data, dict):
         return storage.get_settings()
 
@@ -153,6 +197,16 @@ def merge_sync_payload(storage: BrowserStorage, remote_data: dict[str, Any]) -> 
             except Exception:
                 pass
 
+    # Merge E2E-encrypted passwords vault if present
+    enc_pw = remote_data.get("encrypted_passwords")
+    if password_manager is not None and isinstance(enc_pw, dict) and updated_settings.get("passwords_sync_enabled", True):
+        secret = _load_vault_secret(storage)
+        if secret:
+            try:
+                password_manager.merge_encrypted_sync(enc_pw, secret)
+            except Exception:
+                logger.debug("Password vault merge skipped", exc_info=True)
+
     return updated_settings
 
 
@@ -161,6 +215,7 @@ def sync_register(
     user: str,
     password: str,
     local_proxy_url: str | None = None,
+    password_manager: "PasswordManager | None" = None,
 ) -> dict[str, Any]:
     s = storage.get_settings()
     base = _base_url(s)
@@ -180,7 +235,8 @@ def sync_register(
             "sync_last_at": int(time.time()),
         }
     )
-    push_res = sync_push(storage, local_proxy_url=local_proxy_url)
+    _store_vault_secret(storage, resp["user"], password)
+    push_res = sync_push(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
     return {
         "ok": True,
         "user": resp["user"],
@@ -194,6 +250,7 @@ def sync_login(
     user: str,
     password: str,
     local_proxy_url: str | None = None,
+    password_manager: "PasswordManager | None" = None,
 ) -> dict[str, Any]:
     s = storage.get_settings()
     base = _base_url(s)
@@ -212,8 +269,9 @@ def sync_login(
             "sync_token": resp["token"],
         }
     )
-    pull_res = sync_pull_and_merge(storage, local_proxy_url=local_proxy_url)
-    sync_push(storage, local_proxy_url=local_proxy_url)
+    _store_vault_secret(storage, resp["user"], password)
+    pull_res = sync_pull_and_merge(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
+    sync_push(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
     return {
         "ok": True,
         "user": resp["user"],
@@ -233,17 +291,21 @@ def sync_logout(storage: BrowserStorage, local_proxy_url: str | None = None) -> 
             token_header=f"{user}:{token}",
             local_proxy_url=local_proxy_url,
         )
-    updated = storage.update_settings({"sync_user": "", "sync_token": "", "sync_last_at": 0})
+    updated = storage.update_settings({"sync_user": "", "sync_token": "", "sync_last_at": 0, "sync_vault_key_dpapi": ""})
     return {"ok": True, "settings": updated}
 
 
-def sync_push(storage: BrowserStorage, local_proxy_url: str | None = None) -> dict[str, Any]:
+def sync_push(
+    storage: BrowserStorage,
+    local_proxy_url: str | None = None,
+    password_manager: "PasswordManager | None" = None,
+) -> dict[str, Any]:
     s = storage.get_settings()
     user = str(s.get("sync_user") or "")
     token = str(s.get("sync_token") or "")
     if not user or not token:
         return {"ok": False, "error": "Аккаунт не подключён"}
-    payload = export_sync_payload(storage)
+    payload = export_sync_payload(storage, password_manager=password_manager)
     code, resp = _request_json(
         f"{_base_url(s)}/data",
         method="PUT",
@@ -261,7 +323,11 @@ def sync_push(storage: BrowserStorage, local_proxy_url: str | None = None) -> di
     return {"ok": True, "updated": resp.get("updated", now)}
 
 
-def sync_pull_and_merge(storage: BrowserStorage, local_proxy_url: str | None = None) -> dict[str, Any]:
+def sync_pull_and_merge(
+    storage: BrowserStorage,
+    local_proxy_url: str | None = None,
+    password_manager: "PasswordManager | None" = None,
+) -> dict[str, Any]:
     s = storage.get_settings()
     user = str(s.get("sync_user") or "")
     token = str(s.get("sync_token") or "")
@@ -280,7 +346,7 @@ def sync_pull_and_merge(storage: BrowserStorage, local_proxy_url: str | None = N
         return {"ok": False, "error": resp.get("error") or f"Ошибка загрузки ({code})"}
     remote_data = resp.get("data")
     if isinstance(remote_data, dict):
-        merge_sync_payload(storage, remote_data)
+        merge_sync_payload(storage, remote_data, password_manager=password_manager)
     now = int(time.time())
     storage.update_settings({"sync_last_at": now})
     return {"ok": True, "has_data": isinstance(remote_data, dict), "settings": storage.get_settings()}

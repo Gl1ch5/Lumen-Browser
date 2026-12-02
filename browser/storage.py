@@ -59,6 +59,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ai_api_key": "",
     "ai_model": "",
     "ai_cache_enabled": True,
+    "auto_update_enabled": True,
+    "passwords_enabled": True,
+    "passwords_sync_enabled": True,
+    "sync_vault_key_dpapi": "",
+    "default_browser_prompt_dismissed": False,
 }
 
 SEARCH_ENGINES: dict[str, str] = {
@@ -116,6 +121,10 @@ def shorten_display_url(url: str) -> str:
             "history": "lumen / history",
             "downloads": "lumen / downloads",
             "bookmarks": "lumen / bookmarks",
+            "passwords": "lumen / passwords",
+            "reading": "lumen / reading",
+            "taskmanager": "lumen / tasks",
+            "viewer": "lumen / preview",
             "settings": "lumen / settings",
             "welcome": "lumen / welcome",
         }

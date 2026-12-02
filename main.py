@@ -7,6 +7,8 @@ import os
 import sys
 
 from browser.paths import get_log_path
+from browser.system.single_instance import parse_launch_argv, try_forward_to_running_instance
+from browser.system.win32_process import setup_task_manager_identity
 from browser.win32_window import enable_dpi_awareness
 
 
@@ -204,6 +206,23 @@ def _run_self_test(app, out_dir: str) -> None:
             if st == 11:
                 capture_form("10_page_context", app.overlay_form)
                 app.dismiss_overlay()
+                app.open_or_focus_internal("passwords")
+                app.show_overlay("tab_search")
+                report["steps"].append({"stage": "passwords_and_tab_search", "visible": bool(app.overlay_form.Visible)})
+                state["stage"] = 12
+                return
+
+            if st == 12:
+                capture_form("11_passwords_tab_search", app.overlay_form)
+                app.dismiss_overlay()
+                app.open_or_focus_internal("taskmanager")
+                # Verify multi-window tear-off on hidden desktop and close the detached window cleanly
+                extra_tab = app.create_tab(url="lumen://downloads", activate=False, lazy=True)
+                detached = app.window_manager.detach_tab_to_new_window(app, extra_tab.id, 120, 120)
+                win_cnt = len(app.window_manager.windows)
+                if detached is not None and detached is not app:
+                    detached.form.Close()
+                report["steps"].append({"stage": "multi_window_detach", "windows_peak": win_cnt, "windows_after": len(app.window_manager.windows)})
                 report["ok"] = len(report["errors"]) == 0
                 (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
                 timer.Stop()
@@ -219,20 +238,32 @@ def _run_self_test(app, out_dir: str) -> None:
 
 
 def main() -> int:
+    setup_task_manager_identity()
     enable_dpi_awareness()
     _configure_logging()
     try:
+        argv = sys.argv[1:]
+        self_test_dir = sys.argv[2] if (len(sys.argv) >= 3 and sys.argv[1] == "--self-test") else None
+        no_ipc = bool(self_test_dir) or ("--no-single-instance" in argv)
+
+        if not no_ipc and try_forward_to_running_instance(argv):
+            return 0
+
+        launch = parse_launch_argv(argv)
         from browser.app import BrowserApp
         from System.Threading import ApartmentState, Thread, ThreadStart
 
-        self_test_dir = sys.argv[2] if (len(sys.argv) >= 3 and sys.argv[1] == "--self-test") else None
         if self_test_dir:
             os.environ["LUMEN_SKIP_WELCOME"] = "1"
         err_box: list[BaseException] = []
 
         def _sta_entry() -> None:
             try:
-                app = BrowserApp()
+                app = BrowserApp(
+                    initial_urls=launch["urls"] if launch["urls"] else None,
+                    restore_session=not bool(launch["urls"]),
+                    enable_single_instance=not no_ipc,
+                )
                 if self_test_dir:
                     _run_self_test(app, self_test_dir)
                 app.run()

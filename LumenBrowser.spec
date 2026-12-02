@@ -25,6 +25,7 @@ hiddenimports = [
     'cryptography.hazmat.primitives.ciphers.aead',
 ]
 hiddenimports += collect_submodules('clr_loader')
+hiddenimports += collect_submodules('browser')
 
 a = Analysis(
     ['main.py'],
@@ -71,4 +72,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon='assets/icon.ico',
+    version='installer/browser_version.txt',
 )

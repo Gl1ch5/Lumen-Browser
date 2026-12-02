@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Предпросмотр</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+  <style>
+    body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .viewer-bar {
+      height: 44px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      flex-shrink: 0;
+    }
+    .viewer-name {
+      font-weight: 600;
+      font-size: 13.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .viewer-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+    .viewer-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      background: #111113;
+    }
+    .viewer-body iframe { width: 100%; height: 100%; border: none; background: #fff; }
+    .viewer-body img { transition: transform 150ms ease; max-width: 95%; max-height: 92%; object-fit: contain; }
+    .viewer-body video { max-width: 96%; max-height: 92%; background: #000; border-radius: 6px; }
+    .viewer-body audio { width: min(560px, 90%); }
+    .viewer-body pre {
+      width: min(920px, 94%);
+      max-height: 90%;
+      overflow: auto;
+      padding: 18px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font: 400 13px/1.55 Consolas, monospace;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="viewer-bar">
+    <div id="vTitle" class="viewer-name">Предпросмотр файла</div>
+    <div class="viewer-actions">
+      <div id="imgTools" hidden style="display:flex;gap:6px;">
+        <button id="zoomOut" class="btn btn-sm">-</button>
+        <button id="zoomReset" class="btn btn-sm">100%</button>
+        <button id="zoomIn" class="btn btn-sm">+</button>
+        <button id="rotateBtn" class="btn btn-sm">Повернуть</button>
+      </div>
+      <button id="btnOpenSys" class="btn btn-sm">Открыть в системе</button>
+      <button id="btnReveal" class="btn btn-sm">Показать в папке</button>
+    </div>
+  </header>
+  <main id="vBody" class="viewer-body">
+    <div style="color:#a1a1aa">Загрузка файла...</div>
+  </main>
+
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      await LumenPage.initTheme();
+      const params = new URLSearchParams(location.search);
+      const dlId = params.get('dl') || '';
+      const vTitle = document.getElementById('vTitle');
+      const vBody = document.getElementById('vBody');
+      const imgTools = document.getElementById('imgTools');
+
+      if (!dlId) {
+        vBody.innerHTML = '<div style="color:#a1a1aa">Файл для предпросмотра не указан.</div>';
+        return;
+      }
+
+      const metaResp = await fetch(`/api/downloads/meta?id=${encodeURIComponent(dlId)}`);
+      if (!metaResp.ok) {
+        vBody.innerHTML = '<div style="color:#a1a1aa">Файл не найден.</div>';
+        return;
+      }
+      const meta = await metaResp.json();
+      document.title = meta.filename || 'Предпросмотр';
+      vTitle.textContent = meta.filename || 'Файл';
+      const src = `/api/downloads/file?id=${encodeURIComponent(dlId)}`;
+
+      document.getElementById('btnOpenSys').addEventListener('click', () => {
+        fetch('/api/downloads/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cmd: 'open', id: dlId, filepath: meta.filepath || '' }),
+        });
+      });
+      document.getElementById('btnReveal').addEventListener('click', () => {
+        fetch('/api/downloads/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cmd: 'reveal', id: dlId, filepath: meta.filepath || '' }),
+        });
+      });
+
+      if (!meta.exists) {
+        vBody.innerHTML = '<div style="color:#a1a1aa">Файл был удалён или перемещён с диска.</div>';
+        return;
+      }
+
+      if (meta.kind === 'pdf') {
+        vBody.innerHTML = `<iframe src="${src}#toolbar=1"></iframe>`;
+      } else if (meta.kind === 'image') {
+        imgTools.hidden = false;
+        let scale = 1;
+        let rot = 0;
+        vBody.innerHTML = `<img id="vImg" src="${src}" alt="${LumenPage.esc(meta.filename)}" />`;
+        const img = document.getElementById('vImg');
+        const apply = () => {
+          img.style.transform = `scale(${scale}) rotate(${rot}deg)`;
+          document.getElementById('zoomReset').textContent = `${Math.round(scale * 100)}%`;
+        };
+        document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(4, +(scale + 0.25).toFixed(2)); apply(); });
+        document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.25, +(scale - 0.25).toFixed(2)); apply(); });
+        document.getElementById('zoomReset').addEventListener('click', () => { scale = 1; rot = 0; apply(); });
+        document.getElementById('rotateBtn').addEventListener('click', () => { rot = (rot + 90) % 360; apply(); });
+      } else if (meta.kind === 'video') {
+        vBody.innerHTML = `<video src="${src}" controls autoplay></video>`;
+      } else if (meta.kind === 'audio') {
+        vBody.innerHTML = `<audio src="${src}" controls autoplay></audio>`;
+      } else if (meta.kind === 'text') {
+        const txt = await (await fetch(src)).text();
+        vBody.innerHTML = `<pre>${LumenPage.esc(txt.slice(0, 150000))}</pre>`;
+      } else {
+        vBody.innerHTML = '<div style="color:#a1a1aa">Этот формат нельзя отобразить напрямую. Используйте кнопку «Открыть в системе».</div>';
+      }
+    })();
+  </script>
+</body>
+</html>

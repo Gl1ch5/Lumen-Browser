@@ -30,6 +30,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m0 0l-3-3m3 3l3-3M3 13h10"/></svg>
         <span>Загрузки</span>
       </button>
+      <button type="button" class="top-link" data-page="passwords">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.2" width="9" height="6" rx="1.6"/><path d="M5.6 7.2V5.3a2.4 2.4 0 1 1 4.8 0v1.9"/></svg>
+        <span>Пароли</span>
+      </button>
       <button type="button" class="top-link" data-page="settings">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round"/></svg>
         <span>Настройки</span>
@@ -60,6 +64,12 @@
         <button type="submit" class="btn btn-primary">Добавить</button>
         <button type="button" id="scCancel" class="btn">Отмена</button>
       </form>
+
+      <div id="defaultBrowserBar" hidden style="margin-top:20px;display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--border-hairline);background:var(--bg-surface);font-size:12.5px;color:var(--text-secondary);">
+        <span>Сделать Lumen браузером по умолчанию для сайтов, HTML и PDF</span>
+        <button type="button" id="ntMakeDefaultBtn" class="btn btn-sm btn-primary">Выбрать</button>
+        <button type="button" id="ntDismissDefaultBtn" class="btn btn-sm">Скрыть</button>
+      </div>
     </main>
 
     <div class="home-corner">

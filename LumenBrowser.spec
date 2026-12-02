@@ -3,6 +3,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 datas = [
     ('assets', 'assets'),
+    ('chrome-extension', 'chrome-extension'),
 ]
 datas += collect_data_files('webview', subdir='lib')
 datas += collect_data_files('pythonnet')

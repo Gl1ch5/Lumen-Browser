@@ -11,6 +11,7 @@ from typing import Callable
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 
+WM_ACTIVATE = 0x0006
 WM_MOUSEACTIVATE = 0x0021
 WM_GETMINMAXINFO = 0x0024
 WM_WINDOWPOSCHANGING = 0x0046
@@ -18,6 +19,7 @@ WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
 WM_NCACTIVATE = 0x0086
 WM_NCLBUTTONDOWN = 0x00A1
+WA_INACTIVE = 0
 MA_NOACTIVATE = 3
 HTCAPTION = 2
 HTLEFT = 10
@@ -47,11 +49,14 @@ WS_MAXIMIZEBOX = 0x00010000
 WS_SYSMENU = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 GA_ROOT = 2
+GA_ROOTOWNER = 3
+HWND_TOP = 0
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_FRAMECHANGED = 0x0020
+SWP_HIDEWINDOW = 0x0080
 
 user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.MonitorFromWindow.restype = wintypes.HANDLE
@@ -60,6 +65,8 @@ user32.GetMonitorInfoW.restype = wintypes.BOOL
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
+user32.SetActiveWindow.argtypes = [wintypes.HWND]
+user32.SetActiveWindow.restype = wintypes.HWND
 
 LRESULT = ctypes.c_ssize_t
 WPARAM = ctypes.c_size_t
@@ -256,8 +263,12 @@ def install_frameless_wndproc(
     _SUBCLASS_REFS[hwnd] = (cb, prev)
 
 
-def install_popup_wndproc(hwnd: int, is_noactivate_fn: Callable[[], bool]) -> None:
-    """Subclass owned popup form so non-modal popups (omnibox) never steal activation."""
+def install_popup_wndproc(
+    hwnd: int,
+    is_noactivate_fn: Callable[[], bool],
+    on_deactivate_fn: Callable[[int], None] | None = None,
+) -> None:
+    """Subclass owned popup form so non-modal popups never steal activation and hiding never drops owner Z-order."""
     if not hwnd or hwnd in _SUBCLASS_REFS:
         return
 
@@ -276,16 +287,27 @@ def install_popup_wndproc(hwnd: int, is_noactivate_fn: Callable[[], bool]) -> No
         except Exception:
             pass
 
-        if noact and msg == WM_WINDOWPOSCHANGING and lparam:
+        if msg == WM_WINDOWPOSCHANGING and lparam:
             try:
                 wp = ctypes.cast(ctypes.c_void_p(lparam), ctypes.POINTER(WINDOWPOS)).contents
-                wp.flags |= SWP_NOACTIVATE
+                if wp.flags & SWP_HIDEWINDOW:
+                    wp.flags |= SWP_NOACTIVATE | SWP_NOZORDER
+                elif noact:
+                    wp.flags |= SWP_NOACTIVATE
             except Exception:
                 pass
         elif noact and msg == WM_MOUSEACTIVATE:
             return MA_NOACTIVATE
         elif msg == WM_NCACTIVATE:
             return 1
+        elif msg == WM_ACTIVATE and (wparam & 0xFFFF) == WA_INACTIVE:
+            res = user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
+            if on_deactivate_fn is not None:
+                try:
+                    on_deactivate_fn(int(lparam))
+                except Exception:
+                    pass
+            return res
 
         return user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
 
@@ -293,6 +315,7 @@ def install_popup_wndproc(hwnd: int, is_noactivate_fn: Callable[[], bool]) -> No
     prev = int(set_ptr(wintypes.HWND(hwnd), GWLP_WNDPROC, ctypes.cast(cb, ctypes.c_void_p)))
     prev_holder[0] = prev
     _SUBCLASS_REFS[hwnd] = (cb, prev)
+
 
 def set_window_noactivate(hwnd: int, noactivate: bool) -> None:
     """Toggle WS_EX_NOACTIVATE so non-modal popups (like omnibox dropdown) do not steal focus."""
@@ -313,33 +336,86 @@ def set_window_noactivate(hwnd: int, noactivate: bool) -> None:
         pass
 
 
-def is_foreground_in_hwnds(*hwnds: int) -> bool:
-    """Return True if the active foreground window (or its root owner) matches any given HWND."""
-    targets = {int(h) for h in hwnds if h}
+def is_hwnd_in_targets(hwnd: int, *targets_in: int) -> bool:
+    """Return True if hwnd (or its GA_ROOT / GA_ROOTOWNER ancestor) matches any target HWND."""
+    if not hwnd:
+        return False
+    targets = {int(h) for h in targets_in if h}
     if not targets:
         return False
+    try:
+        val = int(hwnd)
+        if val in targets:
+            return True
+        root = user32.GetAncestor(wintypes.HWND(val), GA_ROOT)
+        if root and int(root) in targets:
+            return True
+        root_owner = user32.GetAncestor(wintypes.HWND(val), GA_ROOTOWNER)
+        if root_owner and int(root_owner) in targets:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_foreground_in_hwnds(*hwnds: int) -> bool:
+    """Return True if the active foreground window (or its root/owner) matches any given HWND."""
     try:
         fg = user32.GetForegroundWindow()
         if not fg:
             return False
-        fg_val = int(fg)
-        if fg_val in targets:
-            return True
-        root = user32.GetAncestor(fg, GA_ROOT)
-        return bool(root and int(root) in targets)
+        return is_hwnd_in_targets(int(fg), *hwnds)
     except Exception:
         return False
 
 
 def restore_foreground_hwnd(hwnd: int) -> None:
-    """Restore foreground activation to the main browser window after closing a popup."""
+    """Restore foreground activation and top Z-order to the main browser window."""
     if not hwnd:
         return
     try:
+        user32.SetWindowPos(
+            wintypes.HWND(hwnd),
+            wintypes.HWND(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE,
+        )
         user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        user32.SetActiveWindow(wintypes.HWND(hwnd))
     except Exception:
         pass
 
+
+def hide_popup_preserve_owner(popup_hwnd: int, owner_hwnd: int, keep_owner_foreground: bool) -> None:
+    """Hide an owned popup without Windows dropping the owner window behind other desktop apps."""
+    try:
+        if keep_owner_foreground and owner_hwnd:
+            user32.SetWindowPos(
+                wintypes.HWND(owner_hwnd),
+                wintypes.HWND(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE,
+            )
+            user32.SetForegroundWindow(wintypes.HWND(owner_hwnd))
+            user32.SetActiveWindow(wintypes.HWND(owner_hwnd))
+        if popup_hwnd:
+            user32.SetWindowPos(
+                wintypes.HWND(popup_hwnd),
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+    except Exception:
+        pass
 
 def begin_native_drag(hwnd: int) -> None:
     """Initiate native Windows titlebar drag (supports Aero Snap automatically)."""

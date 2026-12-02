@@ -22,10 +22,11 @@ from .proxy import (
     test_proxy_connection,
 )
 from .chrome_import import import_from_chrome, inspect_chrome_profiles, parse_cookies_file_content
+from .extension_bridge import apply_extension_bundle_to_storage, prepare_permanent_extension_dir
 from .storage import BrowserStorage, normalize_input_to_url
 from .sync_client import sync_login, sync_logout, sync_pull_and_merge, sync_push, sync_register
 from .translator import add_host_to_translate_blacklist, is_translate_blocked, remove_host_from_translate_blacklist
-
+from .win32_window import open_file_native
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("image/svg+xml", ".svg")
 mimetypes.add_type("application/javascript", ".js")
@@ -166,6 +167,14 @@ class LocalBrowserServer:
                     )
                 elif path == "/api/chrome/inspect":
                     self._send_json(inspect_chrome_profiles())
+                elif path == "/api/chrome/extension_info":
+                    ext_dir = prepare_permanent_extension_dir()
+                    self._send_json(
+                        {
+                            "available": ext_dir is not None and ext_dir.is_dir(),
+                            "path": str(ext_dir) if ext_dir else "",
+                        }
+                    )
                 elif path == "/api/sync/status":
                     s = parent.storage.get_settings()
                     self._send_json(
@@ -274,13 +283,63 @@ class LocalBrowserServer:
                         parent.on_action("bookmarks_changed", {})
                     self._send_json(res)
                 elif path == "/api/chrome/import_cookies_file":
-                    cookies = parse_cookies_file_content(str(body.get("content") or ""))
+                    raw_text = str(body.get("content") or "").strip()
+                    # Check if this is a full Lumen Chrome-Extension bundle JSON
+                    bundle_obj = None
+                    if raw_text.startswith("{"):
+                        try:
+                            parsed_obj = json.loads(raw_text)
+                            if isinstance(parsed_obj, dict) and (
+                                parsed_obj.get("format") == "lumen-chrome-transfer"
+                                or any(k in parsed_obj for k in ("bookmarks", "tabs", "shortcuts", "history"))
+                            ):
+                                bundle_obj = parsed_obj
+                        except Exception:
+                            bundle_obj = None
+
+                    if bundle_obj is not None:
+                        applied = apply_extension_bundle_to_storage(parent.storage, bundle_obj)
+                        cookies = applied.pop("cookies", [])
+                        tabs = applied.pop("tabs", [])
+                        open_tabs = bool(applied.pop("open_tabs", True))
+                        if parent.on_action:
+                            parent.on_action(
+                                "apply_extension_bundle",
+                                {
+                                    "cookies": cookies,
+                                    "tabs": tabs if open_tabs else [],
+                                    "bookmarks_imported": applied["bookmarks_imported"],
+                                    "shortcuts_imported": applied["shortcuts_imported"],
+                                    "history_imported": applied["history_imported"],
+                                },
+                            )
+                        self._send_json(
+                            {
+                                "ok": True,
+                                "bundle": True,
+                                "count": len(cookies),
+                                "bookmarks_imported": applied["bookmarks_imported"],
+                                "shortcuts_imported": applied["shortcuts_imported"],
+                                "history_imported": applied["history_imported"],
+                                "tabs_opened": len(tabs) if open_tabs else 0,
+                            }
+                        )
+                        return
+
+                    cookies = parse_cookies_file_content(raw_text)
                     if not cookies:
-                        self._send_json({"ok": False, "error": "Не найдены cookies в файле (поддерживаются JSON и cookies.txt)"})
+                        self._send_json({"ok": False, "error": "Не найдены cookies в файле (поддерживаются Lumen JSON, cookies.json и cookies.txt)"})
                         return
                     if parent.on_action:
                         parent.on_action("apply_imported_cookies", {"cookies": cookies})
                     self._send_json({"ok": True, "count": len(cookies)})
+                elif path == "/api/chrome/open_extension_folder":
+                    ext_dir = prepare_permanent_extension_dir()
+                    if ext_dir is None or not ext_dir.is_dir():
+                        self._send_json({"ok": False, "error": "Папка расширения не найдена"})
+                        return
+                    opened = open_file_native(str(ext_dir))
+                    self._send_json({"ok": bool(opened), "path": str(ext_dir)})
                 elif path == "/api/sync/register":
                     proxy_url = parent._get_sync_proxy_url()
                     res = sync_register(parent.storage, str(body.get("user") or ""), str(body.get("pass") or ""), local_proxy_url=proxy_url)

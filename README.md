@@ -22,8 +22,9 @@ A fast, ultra-minimalist single-row desktop browser for Windows 11 built on Pyth
   - **One-click Save Image / Video Frame as JPG**: right-click any image, canvas, CSS background, or **paused/playing video** (including YouTube) and save directly to `Downloads` as a `.jpg` with zero confirmation dialogs.
   - **Built-in Page & Selection Translator**: translates full pages or selected text using free APIs, with a floating `Original` / `Never translate site` bar and a configurable domain blacklist.
   - **Quick actions**: open/copy link, copy/search/translate selection, Picture-in-Picture, unlock copy/right-click, print/PDF, DevTools.
-- **First-Run Onboarding (`lumen://welcome`) & Chrome Migration**:
-  - Imports **bookmarks**, **speed-dial shortcuts**, **history**, and **cookies** (decrypted from Chrome `v10`/`v11`/DPAPI or imported from JSON/`cookies.txt`) directly into WebView2 so you stay signed in across sites.
+- **First-Run Onboarding (`lumen://welcome`), Chrome Migration & 1-Click Chrome Extension**:
+  - Includes a Manifest V3 **Chrome Sync Extension** (`chrome-extension/`) that transfers **all active sessions & cookies** (bypassing Chrome `v20` App-Bound encryption, preserving `HttpOnly`, `Secure`, `SameSite`, `__Host-`, `__Secure-`), **open tabs**, **bookmarks**, **top sites**, and **history** directly into Lumen Browser in one click over localhost (`127.0.0.1:47891`), with offline `.json` export fallback.
+  - Also supports direct local Chrome profile import and JSON/`cookies.txt` import.
 - **Lightweight Account Sync (`login + password`)**:
   - Syncs settings, bookmarks, shortcuts, recent history, and translator/proxy blacklists across devices using just a username and password (from 4+ chars / 6 digits, no email or verification codes).
 - **Adaptive Tab & URL Strip**: automatically compacts the URL pill (`url-compact` / `url-mini`) and collapses tabs down to `26px` icon tiles when many tabs are open; supports drag-to-reorder, pinning, muting, sleeping, and middle-click close.
@@ -77,8 +78,9 @@ python tests/test_hidden_gui.py source
   - Полностью заменяет системное меню WebView2, подстраивается под тему браузера и содержит верхнюю панель быстрых действий (`Назад`, `Вперёд`, `Обновить`, `Перевести`).
   - **Мгновенное сохранение картинки или кадра видео в `.jpg`**: кликните ПКМ по любой картинке или видео (даже на паузе на YouTube) и нажмите `Сохранить картинку как JPG` / `Сохранить кадр как JPG` — файл сразу сохраняется в `Загрузки` без диалогов подтверждения.
   - **Встроенный бесплатный переводчик**: переводит страницу целиком или выделенный фрагмент; в нижней плашке и в меню ПКМ можно одним кликом добавить сайт в исключения («Не переводить сайт»), а весь список и язык настраиваются в `Настройках`.
-- **Стартовый экран (`lumen://welcome`) и перенос из Google Chrome**:
-  - При первом запуске предлагает перенести **закладки**, **быстрые кнопки**, **историю** и **куки** (чтобы не авторизовываться заново на сайтах), а также поддерживает импорт `cookies.json` / `cookies.txt`.
+- **Стартовый экран (`lumen://welcome`), перенос из Chrome и расширение для Chrome в 1 клик**:
+  - В комплект входит расширение для Google Chrome (**Lumen Sync**, папка `chrome-extension/`), которое в один клик переносит **все активные сессии и куки** (в обход шифрования Chrome `v20`, с сохранением `HttpOnly`, `Secure`, `SameSite`, `__Host-`), **открытые вкладки**, **закладки**, **быстрые кнопки** и **историю** напрямую в запущенный Lumen Browser (либо в локальный `.json`-файл).
+  - Папку расширения можно открыть одной кнопкой прямо из `Настроек` или мастера переноса (`lumen://welcome`).
 - **Облачная синхронизация по логину и паролю**:
   - Простая регистрация и вход только по логину и паролю (достаточно даже 4–6 цифр), без почты и кодов подтверждения. Синхронизирует настройки, закладки, быстрые кнопки и списки исключений.
 - **3 темы оформления + свои скроллбары**: **Windows 11 Fluent UI** (по умолчанию), **macOS** и **One UI** (светлая и тёмная), со стилизованными скроллбарами даже на внешних сайтах.

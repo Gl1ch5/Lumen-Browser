@@ -39,6 +39,7 @@ from Microsoft.Web.WebView2.WinForms import WebView2
 
 from .chrome_import import inject_cookies_into_webview
 from .context_menu import execute_page_context_cmd
+from .extension_bridge import ExtensionBridgeServer
 from .memory import get_browser_memory_mb
 from .paths import get_webview_userdata_dir, resource_path
 from .proxy import (
@@ -61,9 +62,11 @@ from .win32_window import (
     apply_dwm_styling,
     begin_native_drag,
     enable_resizable_frameless_style,
+    hide_popup_preserve_owner,
     install_frameless_wndproc,
     install_popup_wndproc,
     is_foreground_in_hwnds,
+    is_hwnd_in_targets,
     open_file_native,
     restore_foreground_hwnd,
     reveal_in_explorer,
@@ -142,6 +145,11 @@ class BrowserApp:
             proxy_router=self.proxy_router,
         )
         self.server.start()
+        self.extension_bridge = ExtensionBridgeServer(
+            storage=self.storage,
+            on_import_bundle=self._on_extension_bundle,
+        )
+        self.extension_bridge.start()
         self.webview_env: Any = None
         self.webview_pids: set[int] = set()
 
@@ -160,6 +168,9 @@ class BrowserApp:
         self._overlay_ready: bool = False
         self._chrome_queue: list[dict[str, Any]] = []
         self._overlay_mode: str | None = None
+        self._overlay_gen: int = 0
+        self._last_overlay_dismiss_ts: float = 0.0
+        self._last_dismissed_mode: str | None = None
         self._state_dirty: bool = False
         self._last_status_text: str = ""
         self._closing: bool = False
@@ -416,7 +427,11 @@ class BrowserApp:
         try:
             self.overlay_form.CreateControl()
             ov_hwnd = int(self.overlay_form.Handle.ToInt64())
-            install_popup_wndproc(ov_hwnd, is_noactivate_fn=lambda: self._overlay_mode == "omnibox")
+            install_popup_wndproc(
+                ov_hwnd,
+                is_noactivate_fn=lambda: self._overlay_mode == "omnibox",
+                on_deactivate_fn=self._on_popup_win32_deactivate,
+            )
             dark = self.settings.get("color_mode", "dark") == "dark"
             apply_dwm_styling(ov_hwnd, dark=dark, rounded=True, small_radius=True)
             o_opts = self.webview_env.CreateCoreWebView2ControllerOptions()
@@ -688,7 +703,6 @@ class BrowserApp:
 
         was_active = self.active_tab is tab
         self.tabs.pop(idx)
-        tab.dispose()
 
         if not self.tabs:
             self.active_tab = None
@@ -698,15 +712,17 @@ class BrowserApp:
                 else "lumen://newtab"
             )
             self.create_tab(url=start_url, activate=True)
+            tab.dispose()
             return
 
         if was_active:
             next_idx = min(idx, len(self.tabs) - 1)
             self.active_tab = None
             self.activate_tab(self.tabs[next_idx].id)
+            tab.dispose()
         else:
+            tab.dispose()
             self.emit_state()
-
     def close_other_tabs(self, keep_tab_id: str) -> None:
         to_close = [t.id for t in self.tabs if t.id != keep_tab_id and not t.pinned]
         for tid in to_close:
@@ -996,6 +1012,7 @@ class BrowserApp:
             payload["data"] = {"items": self.storage.get_downloads(20)}
 
         self._overlay_mode = mode
+        self._overlay_gen += 1
         try:
             if self.overlay_form.IsHandleCreated:
                 set_window_noactivate(int(self.overlay_form.Handle.ToInt64()), mode == "omnibox")
@@ -1004,7 +1021,9 @@ class BrowserApp:
         self._post_to_overlay(payload)
 
         if not self.overlay_form.Visible:
-            self.overlay_form.Show(self.form)
+            if self.overlay_form.Owner is not self.form:
+                self.overlay_form.Owner = self.form
+            self.overlay_form.Show()
         if mode in ("find", "menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
             self.overlay_form.Activate()
             try:
@@ -1030,29 +1049,81 @@ class BrowserApp:
         target_h = max(int(48 * scale), min(int(round(css_height * scale)), max_h))
         if abs(self.overlay_form.Height - target_h) > 2:
             self.overlay_form.Height = target_h
+
     def _refresh_downloads_overlay(self) -> None:
         if self._overlay_mode == "downloads" and self.overlay_form.Visible:
             self._post_to_overlay({"type": "downloads_update", "items": self.storage.get_downloads(20)})
 
-    def dismiss_overlay(self, keep_find: bool = False) -> None:
-        if keep_find and self._overlay_mode == "find":
+    def _schedule_deferred_overlay_deactivate(self, activating_hwnd: int = 0) -> None:
+        if self._closing or self._overlay_mode not in (
+            "menu",
+            "tab_context",
+            "downloads",
+            "proxy",
+            "tools",
+            "cookies",
+            "page_context",
+        ):
             return
-        was_omnibox = self._overlay_mode == "omnibox"
-        self._overlay_mode = None
-        if self.overlay_form.Visible:
-            overlay_had_fg = False
+        gen = self._overlay_gen
+        mode = self._overlay_mode
+
+        def _finish() -> None:
+            if self._closing or self._overlay_gen != gen or self._overlay_mode != mode:
+                return
+            if not self.overlay_form.Visible:
+                self._overlay_mode = None
+                return
             try:
-                if self.overlay_form.IsHandleCreated:
-                    overlay_had_fg = is_foreground_in_hwnds(int(self.overlay_form.Handle.ToInt64()))
+                ov_hwnd = int(self.overlay_form.Handle.ToInt64()) if self.overlay_form.IsHandleCreated else 0
+                if ov_hwnd and is_foreground_in_hwnds(ov_hwnd):
+                    return
             except Exception:
                 pass
+            self.dismiss_overlay(from_deactivate=True, activating_hwnd=activating_hwnd)
+
+        try:
+            if self.form.IsHandleCreated and not self.form.IsDisposed:
+                self.form.BeginInvoke(Action(_finish))
+                return
+        except Exception:
+            pass
+        _finish()
+
+    def _on_popup_win32_deactivate(self, activating_hwnd: int) -> None:
+        self._schedule_deferred_overlay_deactivate(activating_hwnd)
+
+    def dismiss_overlay(
+        self,
+        keep_find: bool = False,
+        from_deactivate: bool = False,
+        activating_hwnd: int = 0,
+    ) -> None:
+        if keep_find and self._overlay_mode == "find":
+            return
+        prev_mode = self._overlay_mode
+        was_omnibox = prev_mode == "omnibox"
+        self._overlay_mode = None
+        if prev_mode:
+            self._last_dismissed_mode = prev_mode
+            self._last_overlay_dismiss_ts = time.monotonic()
+        if self.overlay_form.Visible:
+            main_hwnd = int(self.form.Handle.ToInt64()) if self.form.IsHandleCreated else 0
+            ov_hwnd = int(self.overlay_form.Handle.ToInt64()) if self.overlay_form.IsHandleCreated else 0
+            in_app = False
+            try:
+                in_app = is_foreground_in_hwnds(main_hwnd, ov_hwnd)
+                if not in_app and activating_hwnd and main_hwnd:
+                    in_app = is_hwnd_in_targets(activating_hwnd, main_hwnd, ov_hwnd)
+            except Exception:
+                in_app = False
+
+            # Hide with SWP_NOACTIVATE|SWP_NOZORDER after securing owner foreground so Windows never
+            # drops the main browser behind other desktop windows when dismissing popups.
+            hide_popup_preserve_owner(ov_hwnd, main_hwnd, keep_owner_foreground=in_app)
             self.overlay_form.Hide()
-            if overlay_had_fg and self.form.IsHandleCreated:
-                restore_foreground_hwnd(int(self.form.Handle.ToInt64()))
-                try:
-                    self.form.Activate()
-                except Exception:
-                    pass
+            if in_app and main_hwnd and not is_foreground_in_hwnds(main_hwnd):
+                restore_foreground_hwnd(main_hwnd)
             try:
                 if self.overlay_webview.CoreWebView2 is not None:
                     self.overlay_webview.CoreWebView2.MemoryUsageTargetLevel = (
@@ -1064,8 +1135,14 @@ class BrowserApp:
             self._post_to_chrome({"type": "collapse_url"})
 
     def _on_overlay_deactivate(self, sender: Any, e: Any) -> None:
-        if self._overlay_mode in ("menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
-            self.dismiss_overlay()
+        self._schedule_deferred_overlay_deactivate(0)
+
+    def _was_just_dismissed(self, *modes: str, window_sec: float = 0.28) -> bool:
+        return (
+            self._last_dismissed_mode in modes
+            and (time.monotonic() - self._last_overlay_dismiss_ts) < window_sec
+        )
+
     # ---- Chrome & Overlay WebMessage Dispatch ----
 
     def _on_chrome_message(self, sender: Any, args: Any) -> None:
@@ -1075,7 +1152,9 @@ class BrowserApp:
             return
         action = msg.get("action")
         if action == "drag_window":
-            self.dismiss_overlay(keep_find=True)
+            if self._overlay_mode is not None or (time.monotonic() - self._last_overlay_dismiss_ts) < 0.16:
+                self.dismiss_overlay(keep_find=True)
+                return
             begin_native_drag(int(self.form.Handle.ToInt64()))
         elif action == "toggle_maximize":
             self.toggle_maximize()
@@ -1130,6 +1209,8 @@ class BrowserApp:
         elif action == "open_menu":
             if self._overlay_mode == "menu":
                 self.dismiss_overlay()
+            elif self._was_just_dismissed("menu"):
+                self._last_dismissed_mode = None
             else:
                 if self.get_download_state()["activeCount"] == 0 and self._dl_recent:
                     self._dl_recent = False
@@ -1138,11 +1219,15 @@ class BrowserApp:
         elif action == "open_tools":
             if self._overlay_mode in ("tools", "cookies"):
                 self.dismiss_overlay()
+            elif self._was_just_dismissed("tools", "cookies"):
+                self._last_dismissed_mode = None
             else:
                 self.show_overlay("tools", anchor=msg.get("anchor"))
         elif action == "open_proxy":
             if self._overlay_mode == "proxy":
                 self.dismiss_overlay()
+            elif self._was_just_dismissed("proxy"):
+                self._last_dismissed_mode = None
             else:
                 self.show_overlay("proxy", anchor=msg.get("anchor"))
         elif action == "open_downloads":
@@ -1151,6 +1236,8 @@ class BrowserApp:
                     self._dl_recent = False
                     self.emit_state()
                 self.show_overlay("menu")
+            elif self._was_just_dismissed("downloads"):
+                self._last_dismissed_mode = None
             else:
                 self.show_overlay("downloads")
         elif action == "open_tab_context":
@@ -1193,6 +1280,8 @@ class BrowserApp:
             self.resize_overlay_height(int(msg.get("height", 200)))
         elif action == "dismiss":
             self.dismiss_overlay()
+        elif action == "omnibox_preview":
+            self._post_to_chrome({"type": "omnibox_preview", "text": str(msg.get("text") or "")})
         elif action == "navigate":
             url = str(msg.get("url", "")).strip()
             self.dismiss_overlay()
@@ -1532,6 +1621,9 @@ class BrowserApp:
             if isinstance(cookies, list) and cookies:
                 self.ui_invoke(lambda: self.apply_imported_cookies(cookies))
             return True
+        if action == "apply_extension_bundle":
+            self.ui_invoke(lambda: self.apply_extension_bundle(payload))
+            return True
         if action == "download_action":
             self.ui_invoke(lambda: self.handle_download_action(payload))
             return True
@@ -1625,6 +1717,71 @@ class BrowserApp:
         batch = list(self._pending_import_cookies)
         self._pending_import_cookies.clear()
         inject_cookies_into_webview(core, batch)
+
+    def _on_extension_bundle(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Called from ExtensionBridgeServer HTTP thread; marshals cookie/tab import onto UI thread."""
+        import threading
+
+        done = threading.Event()
+        holder: dict[str, Any] = {"cookies_applied": 0, "tabs_opened": 0}
+
+        def _apply() -> None:
+            try:
+                res = self.apply_extension_bundle(payload)
+                holder.update(res)
+            finally:
+                done.set()
+
+        self.ui_invoke(_apply)
+        done.wait(timeout=15.0)
+        return holder
+
+    def apply_extension_bundle(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Inject transferred cookies, optionally open Chrome tabs lazily, sync, and toast on UI thread."""
+        cookies = payload.get("cookies") or []
+        cookies_applied = self.apply_imported_cookies(cookies) if isinstance(cookies, list) and cookies else 0
+
+        tabs = payload.get("tabs") or []
+        tabs_opened = 0
+        if isinstance(tabs, list) and tabs:
+            existing_urls = {t.url for t in self.tabs}
+            active_created: BrowserTab | None = None
+            for item in tabs:
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or "").strip()
+                if not url.startswith(("http://", "https://")) or url in existing_urls:
+                    continue
+                is_act = bool(item.get("active", False)) and active_created is None
+                t = self.create_tab(
+                    url=url,
+                    title=str(item.get("title") or ""),
+                    favicon=str(item.get("favicon") or ""),
+                    pinned=bool(item.get("pinned", False)),
+                    activate=False,
+                    lazy=True,
+                )
+                existing_urls.add(url)
+                tabs_opened += 1
+                if is_act:
+                    active_created = t
+            if active_created is not None:
+                self.activate_tab(active_created.id)
+
+        self.emit_state()
+        self._schedule_sync_push()
+
+        parts: list[str] = []
+        if cookies_applied:
+            parts.append(f"куки: {cookies_applied}")
+        bm_cnt = int(payload.get("bookmarks_imported") or 0)
+        if bm_cnt:
+            parts.append(f"закладок: {bm_cnt}")
+        if tabs_opened:
+            parts.append(f"вкладок: {tabs_opened}")
+        if parts:
+            self.show_page_toast("Перенесено из Chrome — " + ", ".join(parts), duration_ms=4200)
+        return {"cookies_applied": cookies_applied, "tabs_opened": tabs_opened}
 
     def show_page_toast(self, text: str, duration_ms: int = 3200) -> None:
         if not text:
@@ -1846,6 +2003,7 @@ class BrowserApp:
                         self.active_tab.url, self.active_tab.title, self.active_tab.favicon
                     )
                     self.emit_state()
+                    self._schedule_sync_push()
                 return True
             if code == Keys.H:
                 self.open_or_focus_internal("history")
@@ -1952,10 +2110,7 @@ class BrowserApp:
             self._apply_form_padding()
         self.emit_state()
     def update_status_bar_text(self, text: str) -> None:
-        if text != self._last_status_text:
-            self._last_status_text = text
-            self.emit_state()
-
+        self._last_status_text = text
     def _on_form_activated(self, sender: Any, e: Any) -> None:
         self._window_active = True
         self.emit_state()
@@ -2037,6 +2192,7 @@ class BrowserApp:
             self.chrome_webview.Dispose()
         except Exception:
             pass
+        self.extension_bridge.stop()
         self.server.stop()
         self.proxy_router.stop()
         self.storage.close()

@@ -337,12 +337,14 @@
       <div class="card">
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-name">Перенос закладок, кнопок и куки из Google Chrome</div>
-            <div class="setting-desc">Мастер первого запуска переносит данные Chrome и настраивает синхронизацию</div>
+            <div class="setting-name">Перенос закладок, вкладок, сессий и куки из Google Chrome</div>
+            <div class="setting-desc" id="chromeExtHint">Установите расширение Lumen Sync в Chrome для переноса всех входов в 1 клик</div>
           </div>
-          <button type="button" id="openWelcomeBtn" class="btn">Открыть мастер переноса</button>
+          <div class="header-actions">
+            <button type="button" id="openChromeExtBtn" class="btn">Расширение Chrome</button>
+            <button type="button" id="openWelcomeBtn" class="btn">Мастер переноса</button>
+          </div>
         </div>
-
         <div class="proxy-form-block">
           <div id="syncOutBlock">
             <div class="proxy-auth-grid">
@@ -421,6 +423,8 @@
         trBlacklist: document.getElementById('trBlacklist'),
         trStatusText: document.getElementById('trStatusText'),
         trSaveBtn: document.getElementById('trSaveBtn'),
+        openChromeExtBtn: document.getElementById('openChromeExtBtn'),
+        chromeExtHint: document.getElementById('chromeExtHint'),
         openWelcomeBtn: document.getElementById('openWelcomeBtn'),
         syncOutBlock: document.getElementById('syncOutBlock'),
         syncInBlock: document.getElementById('syncInBlock'),
@@ -581,7 +585,15 @@
       });
 
       els.openWelcomeBtn.addEventListener('click', () => LumenPage.action('open_internal', { page: 'welcome' }));
-
+      els.openChromeExtBtn.addEventListener('click', async () => {
+        try {
+          const r = await fetch('/api/chrome/open_extension_folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const d = await r.json();
+          if (d.ok) {
+            els.chromeExtHint.textContent = `Папка открыта (${d.path}). В Chrome: chrome://extensions → Режим разработчика → Загрузить распакованное.`;
+          }
+        } catch (e) {}
+      });
       async function doSyncAuth(mode) {
         const user = els.sSyncUser.value.trim();
         const pass = els.sSyncPass.value;

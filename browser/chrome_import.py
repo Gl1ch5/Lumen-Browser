@@ -520,6 +520,8 @@ def parse_cookies_file_content(raw_text: str) -> list[dict[str, Any]]:
                             "expires": exp_i,
                             "secure": bool(c.get("secure", False)),
                             "httpOnly": bool(c.get("httpOnly", False)),
+                            "hostOnly": bool(c.get("hostOnly", not domain.startswith("."))),
+                            "sameSite": str(c.get("sameSite") or ""),
                         }
                     )
             return out
@@ -548,18 +550,22 @@ def parse_cookies_file_content(raw_text: str) -> list[dict[str, Any]]:
                 "expires": exp_i,
                 "secure": sec.upper() == "TRUE",
                 "httpOnly": False,
+                "hostOnly": not domain.startswith("."),
+                "sameSite": "",
             }
         )
     return out
 
 
 def inject_cookies_into_webview(core: Any, cookies: list[dict[str, Any]]) -> int:
-    """Apply imported cookies directly into CoreWebView2CookieManager."""
+    """Apply imported cookies directly into CoreWebView2CookieManager (preserving SameSite, hostOnly, HttpOnly, Secure)."""
     if core is None or not cookies:
         return 0
     try:
         from System import DateTime, DateTimeKind
+        import Microsoft.Web.WebView2.Core as WVCore
         cm = core.CookieManager
+        same_site_enum = getattr(WVCore, "CoreWebView2CookieSameSiteKind", None)
     except Exception:
         return 0
 
@@ -570,24 +576,53 @@ def inject_cookies_into_webview(core: Any, cookies: list[dict[str, Any]]) -> int
         try:
             name = str(c.get("name") or "")
             val = str(c.get("value") or "")
-            dom = str(c.get("domain") or "")
-            cpath = str(c.get("path") or "/")
+            dom = str(c.get("domain") or "").strip()
+            cpath = str(c.get("path") or "/") or "/"
             if not name or not dom:
                 continue
-            exp = int(c.get("expires") or 0)
+            raw_exp = c.get("expires")
+            if raw_exp is None:
+                raw_exp = c.get("expirationDate")
+            try:
+                exp = int(float(raw_exp or 0))
+            except Exception:
+                exp = 0
             if 0 < exp < now_ts:
                 continue
+
+            host_only = c.get("hostOnly")
             if name.startswith("__Host-"):
                 dom = dom.lstrip(".")
                 cpath = "/"
                 is_sec = True
             elif name.startswith("__Secure-"):
+                if host_only is True:
+                    dom = dom.lstrip(".")
                 is_sec = True
             else:
+                if host_only is True:
+                    dom = dom.lstrip(".")
                 is_sec = bool(c.get("secure", False))
+
+            same_site_raw = str(c.get("sameSite") or "").strip().lower()
+            if same_site_raw in ("no_restriction", "none"):
+                is_sec = True
+
             wv_cookie = cm.CreateCookie(name, val, dom, cpath)
             wv_cookie.IsSecure = is_sec
             wv_cookie.IsHttpOnly = bool(c.get("httpOnly", False))
+
+            if same_site_enum is not None and same_site_raw:
+                try:
+                    if same_site_raw in ("no_restriction", "none"):
+                        wv_cookie.SameSite = getattr(same_site_enum, "None")
+                    elif same_site_raw == "strict":
+                        wv_cookie.SameSite = same_site_enum.Strict
+                    elif same_site_raw == "lax":
+                        wv_cookie.SameSite = same_site_enum.Lax
+                except Exception:
+                    pass
+
             if 0 < exp < 253402300799:
                 try:
                     wv_cookie.Expires = epoch.AddSeconds(float(exp))

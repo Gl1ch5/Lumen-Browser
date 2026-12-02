@@ -13,6 +13,7 @@
     metaCookies: document.getElementById('metaCookies'),
     metaHistory: document.getElementById('metaHistory'),
     btnImportChrome: document.getElementById('btnImportChrome'),
+    btnOpenChromeExt: document.getElementById('btnOpenChromeExt'),
     cookiesFileInput: document.getElementById('cookiesFileInput'),
     chromeStatusBox: document.getElementById('chromeStatusBox'),
     chromeStatusText: document.getElementById('chromeStatusText'),
@@ -155,6 +156,25 @@
   els.btnImportChrome.addEventListener('click', () => runChromeImport(false));
   els.btnCloseChromeRetry.addEventListener('click', () => runChromeImport(true));
 
+  if (els.btnOpenChromeExt) {
+    els.btnOpenChromeExt.addEventListener('click', async () => {
+      try {
+        const r = await fetch('/api/chrome/open_extension_folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json();
+        if (d.ok) {
+          showChromeStatus(
+            `Папка расширения открыта (${d.path}). В Chrome откройте chrome://extensions → Режим разработчика → Загрузить распакованное → выберите эту папку, затем нажмите «Перенести всё в Lumen».`,
+            'ok'
+          );
+        } else {
+          showChromeStatus(d.error || 'Не удалось открыть папку расширения.', 'err');
+        }
+      } catch (e) {
+        showChromeStatus('Ошибка при открытии папки расширения.', 'err');
+      }
+    });
+  }
+
   els.cookiesFileInput.addEventListener('change', async () => {
     const file = els.cookiesFileInput.files && els.cookiesFileInput.files[0];
     if (!file) return;
@@ -167,7 +187,20 @@
       });
       const d = await r.json();
       if (d.ok) {
-        showChromeStatus(`Импортировано куки из файла: ${d.count}`, 'ok');
+        if (d.bundle) {
+          const parts = [];
+          if (d.count) parts.push(`куки: ${d.count}`);
+          if (d.tabs_opened) parts.push(`вкладок: ${d.tabs_opened}`);
+          if (d.bookmarks_imported) parts.push(`закладок: ${d.bookmarks_imported}`);
+          if (d.shortcuts_imported) parts.push(`быстрых кнопок: ${d.shortcuts_imported}`);
+          if (d.history_imported) parts.push(`история: ${d.history_imported}`);
+          showChromeStatus(
+            parts.length ? `Готово! Импортировано из файла — ${parts.join(', ')}.` : 'Файл импортирован.',
+            'ok'
+          );
+        } else {
+          showChromeStatus(`Импортировано куки из файла: ${d.count}`, 'ok');
+        }
       } else {
         showChromeStatus(d.error || 'Не удалось распознать файл cookies', 'err');
       }
@@ -176,7 +209,6 @@
     }
     els.cookiesFileInput.value = '';
   });
-
   async function doSyncAuth(mode) {
     const user = els.syncUser.value.trim();
     const pass = els.syncPass.value;

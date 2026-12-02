@@ -34,6 +34,7 @@ from browser.tools_features import (
     format_cookies_netscape,
 )
 from browser.chrome_import import parse_cookies_file_content
+from browser.extension_bridge import ExtensionBridgeServer, is_allowed_extension_origin
 from browser.sync_client import export_sync_payload, merge_sync_payload
 from browser.translator import (
     add_host_to_translate_blacklist,
@@ -452,6 +453,107 @@ def test_sync_payload_merge() -> None:
         st1.close()
         st2.close()
 
+def test_extension_bridge() -> None:
+    assert is_allowed_extension_origin("chrome-extension://abcdefghijklmnop")
+    assert is_allowed_extension_origin("edge-extension://123456")
+    assert is_allowed_extension_origin("")
+    assert not is_allowed_extension_origin("https://evil.example")
+    assert not is_allowed_extension_origin("http://localhost:3000")
+
+    with tempfile.TemporaryDirectory() as td:
+        st = BrowserStorage(os.path.join(td, "bridge.db"))
+        captured: list[dict] = []
+
+        def _on_bundle(payload: dict) -> dict:
+            captured.append(payload)
+            return {
+                "cookies_applied": len(payload.get("cookies") or []),
+                "tabs_opened": len(payload.get("tabs") or []),
+            }
+
+        bridge = ExtensionBridgeServer(st, on_import_bundle=_on_bundle, ports=(0,))
+        port = bridge.start()
+        assert port > 0
+        try:
+            # 1. Ping allowed from chrome-extension://
+            req_ping = urllib.request.Request(
+                f"http://127.0.0.1:{port}/lumen-bridge/ping",
+                headers={"Origin": "chrome-extension://testext"},
+            )
+            with urllib.request.urlopen(req_ping, timeout=3) as resp:
+                ping_data = json.loads(resp.read().decode("utf-8"))
+                assert ping_data["ok"] is True and ping_data["app"] == "Lumen Browser"
+
+            # 2. Reject web origin
+            req_evil = urllib.request.Request(
+                f"http://127.0.0.1:{port}/lumen-bridge/ping",
+                headers={"Origin": "https://attacker.example"},
+            )
+            blocked = False
+            try:
+                urllib.request.urlopen(req_evil, timeout=3)
+            except urllib.error.HTTPError as e:
+                blocked = e.code == 403
+            assert blocked
+
+            # 3. Full bundle transfer
+            bundle = {
+                "format": "lumen-chrome-transfer",
+                "open_tabs": True,
+                "cookies": [
+                    {
+                        "name": "user_session",
+                        "value": "gh_secret_123",
+                        "domain": "github.com",
+                        "path": "/",
+                        "secure": True,
+                        "httpOnly": True,
+                        "hostOnly": True,
+                        "sameSite": "lax",
+                        "expirationDate": 2000000000,
+                    },
+                    {
+                        "name": "__Host-user_session_same_site",
+                        "value": "gh_ss_456",
+                        "domain": ".github.com",
+                        "path": "/",
+                        "secure": True,
+                        "httpOnly": True,
+                        "sameSite": "strict",
+                        "expirationDate": 2000000000,
+                    },
+                ],
+                "bookmarks": [{"url": "https://github.com/Gl1ch5", "title": "Gl1ch5", "folder": "Dev"}],
+                "shortcuts": [{"url": "https://github.com", "title": "GitHub"}],
+                "history": [{"url": "https://github.com/Gl1ch5/Lumen-Browser", "title": "Lumen Repo"}],
+                "tabs": [{"url": "https://github.com", "title": "GitHub", "pinned": False, "active": True}],
+            }
+            req_imp = urllib.request.Request(
+                f"http://127.0.0.1:{port}/lumen-bridge/import",
+                data=json.dumps(bundle).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "chrome-extension://testext",
+                },
+            )
+            with urllib.request.urlopen(req_imp, timeout=5) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+                assert res["ok"] is True
+                assert res["cookies_applied"] == 2
+                assert res["bookmarks_imported"] == 1
+                assert res["history_imported"] == 1
+                assert res["tabs_opened"] == 1
+
+            assert len(captured) == 1
+            assert captured[0]["cookies"][0]["sameSite"] == "lax"
+            assert captured[0]["cookies"][0]["hostOnly"] is True
+            assert any(b["url"] == "https://github.com/Gl1ch5" for b in st.get_bookmarks())
+            assert any(h["url"] == "https://github.com/Gl1ch5/Lumen-Browser" for h in st.get_history())
+        finally:
+            bridge.stop()
+            st.close()
+
 
 if __name__ == "__main__":
     test_url_helpers()
@@ -464,4 +566,5 @@ if __name__ == "__main__":
     test_memory_telemetry()
     test_translator_blacklist_and_chrome_parsers()
     test_sync_payload_merge()
+    test_extension_bridge()
     print("ALL CORE TESTS PASSED")

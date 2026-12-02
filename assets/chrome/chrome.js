@@ -44,19 +44,29 @@
 
   let urlExpanded = false;
   let queryTimer = null;
+  let isDraggingTab = false;
+  let lastStaticIconKey = '';
+  let lastUrlMode = '';
+  let lastTabDensity = '';
+  const tabNodes = new Map();
 
-  // ---- Icon Rendering ----
+  // ---- Icon Rendering (cached to prevent SVG thrashing) ----
   function refreshStaticIcons() {
     const t = state.theme;
+    const active = getActiveTab();
+    const loading = !!(active && active.loading);
+    const dl = state.downloadState || {};
+    const dlActive = (dl.activeCount || 0) > 0 || !!dl.hasRecent;
+    const key = `${t}|${loading ? 1 : 0}|${dlActive ? 1 : 0}|${state.maximized ? 1 : 0}`;
+    if (key === lastStaticIconKey) return;
+    lastStaticIconKey = key;
+
     const I = window.LumenIcons.get;
     els.btnBack.innerHTML = I('back', t);
     els.btnForward.innerHTML = I('forward', t);
-    const active = getActiveTab();
-    els.btnReload.innerHTML = I(active && active.loading ? 'stop' : 'reload', t);
+    els.btnReload.innerHTML = I(loading ? 'stop' : 'reload', t);
     els.btnNewTab.innerHTML = I('plus', t);
     els.btnTools.innerHTML = I('tools', t);
-    const dl = state.downloadState || {};
-    const dlActive = (dl.activeCount || 0) > 0 || !!dl.hasRecent;
     els.menuIcon.innerHTML = I(dlActive ? 'download' : 'menu', t);
     els.winMin.innerHTML = I('winMin', t);
     els.winMax.innerHTML = I(state.maximized ? 'winRestore' : 'winMax', t);
@@ -68,67 +78,165 @@
     return state.tabs.find((x) => x.id === state.activeTabId) || state.tabs[0] || null;
   }
 
-  // ---- Adaptive Tab Density Calculation ----
+  // ---- Adaptive Tab Density Calculation (purely analytical from bar width -> zero oscillation) ----
   function updateTabDensity() {
     const unpinned = state.tabs.filter((t) => !t.pinned);
     const pinnedCount = state.tabs.length - unpinned.length;
-
-    // Shrink URL pill automatically when many tabs are open so tabs stay wide & legible
-    els.bar.classList.remove('url-compact', 'url-mini');
-    if (unpinned.length >= 11) {
-      els.bar.classList.add('url-mini');
-    } else if (unpinned.length >= 6) {
-      els.bar.classList.add('url-compact');
-    }
-
-    const wrapW = els.tabsWrap.clientWidth || 400;
-    const reserved = 32 + pinnedCount * 29;
-    const avail = Math.max(40, wrapW - reserved);
     const count = Math.max(1, unpinned.length);
-    const perTab = avail / count;
 
-    if (perTab < 75 && !els.bar.classList.contains('url-mini')) {
-      els.bar.classList.add('url-mini');
-    } else if (perTab < 115 && !els.bar.classList.contains('url-mini')) {
-      els.bar.classList.add('url-compact');
+    const barW = els.bar.clientWidth || window.innerWidth || 960;
+    const winCtrlW = state.theme === 'macos' ? 54 : state.theme === 'oneui' ? 84 : 112;
+    const fixedOverhead = 78 + 56 + winCtrlW + 52;
+    const reservedTabs = 32 + pinnedCount * 29;
+    const basePillW = urlExpanded
+      ? Math.min(480, Math.max(280, barW * 0.42))
+      : Math.min(220, Math.max(140, barW * 0.19));
+
+    const baseAvail = Math.max(40, barW - fixedOverhead - basePillW - reservedTabs);
+    const basePerTab = baseAvail / count;
+
+    let urlMode = 'normal';
+    if (unpinned.length >= 11 || basePerTab < 75) {
+      urlMode = 'mini';
+    } else if (unpinned.length >= 6 || basePerTab < 115) {
+      urlMode = 'compact';
     }
 
-    els.tabsStrip.classList.remove('density-compact', 'density-icon');
-    if (perTab < 54) {
-      els.tabsStrip.classList.add('density-icon');
-    } else if (perTab < 96) {
-      els.tabsStrip.classList.add('density-compact');
+    if (urlMode !== lastUrlMode) {
+      lastUrlMode = urlMode;
+      els.bar.classList.toggle('url-compact', urlMode === 'compact');
+      els.bar.classList.toggle('url-mini', urlMode === 'mini');
+    }
+
+    const effPillW = urlExpanded
+      ? Math.min(480, Math.max(280, barW * 0.42))
+      : urlMode === 'mini'
+        ? Math.min(106, Math.max(76, barW * 0.09))
+        : urlMode === 'compact'
+          ? Math.min(138, Math.max(96, barW * 0.115))
+          : basePillW;
+
+    const effAvail = Math.max(40, barW - fixedOverhead - effPillW - reservedTabs);
+    const effPerTab = effAvail / count;
+
+    let density = 'normal';
+    if (effPerTab < 54) {
+      density = 'icon';
+    } else if (effPerTab < 96) {
+      density = 'compact';
+    }
+
+    if (density !== lastTabDensity) {
+      lastTabDensity = density;
+      els.tabsStrip.classList.toggle('density-compact', density === 'compact');
+      els.tabsStrip.classList.toggle('density-icon', density === 'icon');
     }
   }
 
+  // Observe total bar width (NOT tabsWrap) so .url-pill width transitions never cause feedback jitter
   const ro = new ResizeObserver(() => updateTabDensity());
-  ro.observe(els.tabsWrap);
+  ro.observe(els.bar);
 
-  // ---- Render Tabs ----
-  function renderTabs() {
-    const tTheme = state.theme;
-    const I = window.LumenIcons.get;
-    const frag = document.createDocumentFragment();
+  // ---- Keyed In-Place Tab Rendering (zero DOM wipe / zero favicon flicker) ----
+  function createTabNode(tabId) {
+    const el = document.createElement('div');
+    el.className = 'tab';
+    el.setAttribute('role', 'tab');
+    el.dataset.id = tabId;
 
-    state.tabs.forEach((tab, idx) => {
-      const el = document.createElement('div');
-      el.className = 'tab';
-      el.setAttribute('role', 'tab');
-      el.dataset.id = tab.id;
-      el.dataset.index = String(idx);
-      if (tab.id === state.activeTabId) el.classList.add('active');
-      if (tab.pinned) el.classList.add('pinned');
-      if (tab.sleeping) el.classList.add('sleeping');
-      if (tab.private) el.classList.add('private');
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'tab-icon';
+    el.appendChild(iconWrap);
 
-      const tooltipParts = [tab.title || tab.displayUrl];
-      if (tab.sleeping) tooltipParts.push('(Sleeping)');
-      if (tab.private) tooltipParts.push('(Private)');
-      el.title = tooltipParts.join(' ');
+    const titleEl = document.createElement('span');
+    titleEl.className = 'tab-title';
+    el.appendChild(titleEl);
 
-      // Icon / Favicon / Spinner
-      const iconWrap = document.createElement('span');
-      iconWrap.className = 'tab-icon';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'tab-close';
+    closeBtn.title = 'Close Tab (Ctrl+W)';
+    closeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      send({ action: 'close_tab', tabId });
+    });
+    el.appendChild(closeBtn);
+
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        send({ action: 'close_tab', tabId });
+        return;
+      }
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const idx = state.tabs.findIndex((t) => t.id === tabId);
+      const tab = idx >= 0 ? state.tabs[idx] : null;
+      if (!tab) return;
+      if (tab.id !== state.activeTabId) {
+        send({ action: 'activate_tab', tabId: tab.id });
+      }
+      startTabDrag(e, el, tab, idx);
+    });
+
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      send({ action: 'open_tab_context', tabId, x: Math.round(rect.left) });
+    });
+
+    const rec = {
+      el,
+      iconWrap,
+      titleEl,
+      closeBtn,
+      audioBtn: null,
+      iconSig: '',
+      closeTheme: '',
+      audioSig: '',
+    };
+    tabNodes.set(tabId, rec);
+    return rec;
+  }
+
+  function updateTabNode(rec, tab, idx, tTheme, I) {
+    const { el, iconWrap, titleEl, closeBtn } = rec;
+    el.dataset.index = String(idx);
+    el.classList.toggle('active', tab.id === state.activeTabId);
+    el.classList.toggle('pinned', !!tab.pinned);
+    el.classList.toggle('sleeping', !!tab.sleeping);
+    el.classList.toggle('private', !!tab.private);
+
+    const tooltipParts = [tab.title || tab.displayUrl];
+    if (tab.sleeping) tooltipParts.push('(Sleeping)');
+    if (tab.private) tooltipParts.push('(Private)');
+    const nextTooltip = tooltipParts.join(' ');
+    if (el.title !== nextTooltip) el.title = nextTooltip;
+
+    const nextTitle = tab.title || tab.displayUrl || 'New Tab';
+    if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
+
+    // Update icon only if state changed
+    let fallbackIcon = 'globe';
+    if (tab.internal) {
+      if (tab.url.startsWith('lumen://settings')) fallbackIcon = 'settings';
+      else if (tab.url.startsWith('lumen://history')) fallbackIcon = 'history';
+      else if (tab.url.startsWith('lumen://bookmarks')) fallbackIcon = 'star';
+      else if (tab.url.startsWith('lumen://downloads')) fallbackIcon = 'download';
+      else fallbackIcon = 'search';
+    }
+    const iconSig = tab.loading
+      ? 'spin'
+      : (tab.private && tab.internal)
+        ? `priv:${tTheme}`
+        : (tab.favicon && !tab.internal)
+          ? `img:${tab.favicon}:${tab.private ? 1 : 0}:${tTheme}`
+          : `svg:${fallbackIcon}:${tTheme}`;
+
+    if (rec.iconSig !== iconSig) {
+      rec.iconSig = iconSig;
+      iconWrap.innerHTML = '';
       if (tab.loading) {
         const sp = document.createElement('span');
         sp.className = 'tab-spinner';
@@ -144,83 +252,72 @@
         };
         iconWrap.appendChild(img);
       } else {
-        let fallbackIcon = 'globe';
-        if (tab.internal) {
-          if (tab.url.startsWith('lumen://settings')) fallbackIcon = 'settings';
-          else if (tab.url.startsWith('lumen://history')) fallbackIcon = 'history';
-          else if (tab.url.startsWith('lumen://bookmarks')) fallbackIcon = 'star';
-          else if (tab.url.startsWith('lumen://downloads')) fallbackIcon = 'download';
-          else fallbackIcon = 'search';
-        }
         iconWrap.innerHTML = I(fallbackIcon, tTheme);
       }
-      el.appendChild(iconWrap);
+    }
 
-      // Title
-      const titleEl = document.createElement('span');
-      titleEl.className = 'tab-title';
-      titleEl.textContent = tab.title || tab.displayUrl || 'New Tab';
-      el.appendChild(titleEl);
-
-      // Audio / Mute badge
-      if (tab.playingAudio || tab.muted) {
-        const audioBtn = document.createElement('button');
-        audioBtn.className = 'tab-audio';
-        audioBtn.title = tab.muted ? 'Unmute tab' : 'Mute tab';
-        audioBtn.innerHTML = I(tab.muted ? 'muted' : 'audio', tTheme);
-        audioBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-        audioBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          send({ action: 'toggle_mute', tabId: tab.id });
-        });
-        el.appendChild(audioBtn);
+    // Audio / Mute badge
+    const wantAudio = !!(tab.playingAudio || tab.muted);
+    const audioSig = wantAudio ? `${tab.muted ? 'm' : 'a'}:${tTheme}` : '';
+    if (rec.audioSig !== audioSig) {
+      rec.audioSig = audioSig;
+      if (wantAudio) {
+        if (!rec.audioBtn) {
+          const audioBtn = document.createElement('button');
+          audioBtn.className = 'tab-audio';
+          audioBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+          audioBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            send({ action: 'toggle_mute', tabId: tab.id });
+          });
+          rec.audioBtn = audioBtn;
+          el.insertBefore(audioBtn, closeBtn);
+        }
+        rec.audioBtn.title = tab.muted ? 'Unmute tab' : 'Mute tab';
+        rec.audioBtn.innerHTML = I(tab.muted ? 'muted' : 'audio', tTheme);
+      } else if (rec.audioBtn) {
+        rec.audioBtn.remove();
+        rec.audioBtn = null;
       }
+    }
 
-      // Close button
-      const closeBtn = document.createElement('button');
-      closeBtn.className = 'tab-close';
-      closeBtn.title = 'Close Tab (Ctrl+W)';
+    if (rec.closeTheme !== tTheme) {
+      rec.closeTheme = tTheme;
       closeBtn.innerHTML = I('close', tTheme);
-      closeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-      closeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        send({ action: 'close_tab', tabId: tab.id });
-      });
-      el.appendChild(closeBtn);
+    }
+  }
 
-      // Tab pointer interactions: activate, middle-click close, drag-to-reorder
-      el.addEventListener('mousedown', (e) => {
-        if (e.button === 1) {
-          e.preventDefault();
-          send({ action: 'close_tab', tabId: tab.id });
-          return;
+  function renderTabs() {
+    const tTheme = state.theme;
+    const I = window.LumenIcons.get;
+    const nextIds = new Set(state.tabs.map((t) => t.id));
+
+    for (const [id, rec] of tabNodes.entries()) {
+      if (!nextIds.has(id)) {
+        rec.el.remove();
+        tabNodes.delete(id);
+      }
+    }
+
+    state.tabs.forEach((tab, idx) => {
+      const rec = tabNodes.get(tab.id) || createTabNode(tab.id);
+      updateTabNode(rec, tab, idx, tTheme, I);
+      if (!isDraggingTab) {
+        const curAtIdx = els.tabsStrip.children[idx];
+        if (curAtIdx !== rec.el) {
+          els.tabsStrip.insertBefore(rec.el, curAtIdx || null);
         }
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        if (tab.id !== state.activeTabId) {
-          send({ action: 'activate_tab', tabId: tab.id });
-        }
-        startTabDrag(e, el, tab, idx);
-      });
-
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const rect = el.getBoundingClientRect();
-        send({ action: 'open_tab_context', tabId: tab.id, x: Math.round(rect.left) });
-      });
-
-      frag.appendChild(el);
+      }
     });
 
-    els.tabsStrip.innerHTML = '';
-    els.tabsStrip.appendChild(frag);
     updateTabDensity();
 
     // Ensure active tab stays scrolled into view when >35 tabs exist
-    const activeEl = els.tabsStrip.querySelector('.tab.active');
-    if (activeEl) {
-      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!isDraggingTab) {
+      const activeRec = state.activeTabId ? tabNodes.get(state.activeTabId) : null;
+      if (activeRec) {
+        activeRec.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
     }
   }
 
@@ -240,6 +337,7 @@
       const dx = ev.clientX - startX;
       if (!dragging && Math.abs(dx) > 5) {
         dragging = true;
+        isDraggingTab = true;
         tabEl.classList.add('dragging');
       }
       if (!dragging) return;
@@ -260,20 +358,34 @@
       targetIndex = Math.max(minIdx, Math.min(maxIdx, candidate));
     }
 
-    function onUp() {
+    function finishDrag(commit) {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onCancel);
       if (dragging) {
+        dragging = false;
+        isDraggingTab = false;
         tabEl.classList.remove('dragging');
         tabEl.style.transform = '';
-        if (targetIndex !== origIndex) {
+        if (commit && targetIndex !== origIndex) {
           send({ action: 'reorder_tab', tabId: tab.id, toIndex: targetIndex });
+        } else {
+          renderTabs();
         }
       }
     }
 
+    function onUp() {
+      finishDrag(true);
+    }
+
+    function onCancel() {
+      finishDrag(false);
+    }
+
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onCancel);
   }
 
   // ---- URL Pill Expand / Collapse ----
@@ -282,10 +394,10 @@
     urlExpanded = true;
     els.bar.classList.add('url-expanded');
     els.urlInput.value = active && !active.internal ? active.url : '';
+    updateTabDensity();
     requestAnimationFrame(() => {
       els.urlInput.focus();
       els.urlInput.select();
-      updateTabDensity();
     });
   }
 
@@ -295,9 +407,8 @@
     els.bar.classList.remove('url-expanded');
     els.urlInput.blur();
     if (notifyOverlay) send({ action: 'omnibox_close' });
-    setTimeout(updateTabDensity, 190);
+    updateTabDensity();
   }
-
   function getUrlAnchor() {
     const r = els.urlPill.getBoundingClientRect();
     return { x: Math.round(r.left), w: Math.round(r.width) };
@@ -404,7 +515,12 @@
   });
 
   let _appliedAdaptiveKeys = [];
+  let _lastAdaptiveSig = '';
   function applyAdaptiveVars(adaptive) {
+    const sig = adaptive ? JSON.stringify(adaptive) : '';
+    if (sig === _lastAdaptiveSig) return;
+    _lastAdaptiveSig = sig;
+
     const rootStyle = document.documentElement.style;
     for (const k of _appliedAdaptiveKeys) {
       rootStyle.removeProperty(k);
@@ -441,7 +557,6 @@
       document.documentElement.classList.remove('adaptive-active');
     }
   }
-
   // ---- Render Full State ----
   function renderState() {
     document.documentElement.dataset.theme = state.theme;
@@ -534,6 +649,10 @@
         expandUrlBar();
       } else if (msg.type === 'collapse_url') {
         collapseUrlBar(false);
+      } else if (msg.type === 'omnibox_preview') {
+        if (urlExpanded && typeof msg.text === 'string') {
+          els.urlInput.value = msg.text;
+        }
       }
     });
   }

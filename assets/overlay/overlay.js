@@ -558,6 +558,10 @@
           if (msg.key === 'ArrowDown') omniIdx = (omniIdx + 1) % omniItems.length;
           else if (msg.key === 'ArrowUp') omniIdx = (omniIdx - 1 + omniItems.length) % omniItems.length;
           renderOmniboxList();
+          const cur = omniItems[omniIdx];
+          if (cur && cur.target) {
+            send({ action: 'omnibox_preview', text: cur.target });
+          }
         }
       } else if (msg.type === 'downloads_update' && currentMode === 'downloads') {
         renderDownloads(msg.items || []);

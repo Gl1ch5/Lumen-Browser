@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lumen Sync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="panel">
+    <header class="head">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Lumen" class="brand-icon" />
+        <div>
+          <h1 class="title">Перенос в Lumen Browser</h1>
+          <p id="connStatus" class="conn">Поиск запущенного Lumen Browser...</p>
+        </div>
+      </div>
+      <button type="button" id="btnRetry" class="icon-btn" title="Проверить подключение">Обновить</button>
+    </header>
+
+    <section class="options" aria-label="Что перенести">
+      <label class="opt">
+        <input type="checkbox" id="optCookies" checked />
+        <span class="opt-name">Куки и активные сессии</span>
+        <span class="opt-meta" id="cntCookies">...</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optTabs" checked />
+        <span class="opt-name">Открытые вкладки</span>
+        <span class="opt-meta" id="cntTabs">...</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optBookmarks" checked />
+        <span class="opt-name">Закладки</span>
+        <span class="opt-meta" id="cntBookmarks">...</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optShortcuts" checked />
+        <span class="opt-name">Быстрые кнопки</span>
+        <span class="opt-meta" id="cntShortcuts">...</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optHistory" checked />
+        <span class="opt-name">История посещений</span>
+        <span class="opt-meta" id="cntHistory">до 1000</span>
+      </label>
+    </section>
+
+    <div class="actions">
+      <button type="button" id="btnTransfer" class="btn btn-primary" disabled>
+        Перенести всё в Lumen
+      </button>
+      <button type="button" id="btnExportFile" class="btn">
+        Сохранить файл переноса (.json)
+      </button>
+    </div>
+
+    <div id="resultBox" class="result" hidden></div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

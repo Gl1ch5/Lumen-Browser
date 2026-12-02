@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Добро пожаловать в Lumen</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+  <link rel="stylesheet" href="/pages/welcome.css" />
+</head>
+<body>
+  <main class="welcome-shell">
+    <header class="welcome-head">
+      <div>
+        <h1 class="welcome-title">Настройка Lumen Browser</h1>
+        <p class="welcome-sub">Перенесите данные из Google Chrome, подключите синхронизацию и выберите язык перевода</p>
+      </div>
+      <button type="button" id="btnSkipTop" class="btn">Пропустить</button>
+    </header>
+
+    <!-- 1. Chrome Import -->
+    <section class="w-card">
+      <div class="w-card-head">
+        <div>
+          <h2 class="w-card-title">Перенос из Google Chrome</h2>
+          <p class="w-card-desc" id="chromeScanDesc">Поиск профилей Chrome...</p>
+        </div>
+        <select id="chromeProfileSelect" class="select-input" hidden></select>
+      </div>
+
+      <div class="w-check-grid" id="chromeOptions">
+        <label class="w-check">
+          <input type="checkbox" id="chkBookmarks" checked />
+          <span>Закладки</span>
+          <span class="w-check-meta" id="metaBookmarks">-</span>
+        </label>
+        <label class="w-check">
+          <input type="checkbox" id="chkShortcuts" checked />
+          <span>Быстрые кнопки</span>
+          <span class="w-check-meta" id="metaShortcuts">-</span>
+        </label>
+        <label class="w-check">
+          <input type="checkbox" id="chkCookies" checked />
+          <span>Куки и входы на сайтах</span>
+          <span class="w-check-meta" id="metaCookies">-</span>
+        </label>
+        <label class="w-check">
+          <input type="checkbox" id="chkHistory" />
+          <span>История посещений</span>
+          <span class="w-check-meta" id="metaHistory">-</span>
+        </label>
+      </div>
+
+      <div class="w-row">
+        <button type="button" id="btnImportChrome" class="btn btn-primary">Перенести из Chrome</button>
+        <label class="btn" style="cursor:pointer;">
+          Импорт cookies из файла (JSON / txt)
+          <input type="file" id="cookiesFileInput" accept=".json,.txt" hidden />
+        </label>
+      </div>
+
+      <div id="chromeStatusBox" class="w-notice" hidden>
+        <span id="chromeStatusText"></span>
+        <button type="button" id="btnCloseChromeRetry" class="btn btn-sm" hidden>Закрыть Chrome и перенести куки</button>
+      </div>
+    </section>
+
+    <!-- 2. Cloud Sync -->
+    <section class="w-card">
+      <div class="w-card-head">
+        <div>
+          <h2 class="w-card-title">Синхронизация аккаунта</h2>
+          <p class="w-card-desc">Только логин и пароль (можно от 4 символов или 6 цифр), без почты и кодов подтверждения</p>
+        </div>
+      </div>
+
+      <div id="syncLoggedOut">
+        <div class="w-form-grid">
+          <div class="field-group">
+            <label class="field-label" for="syncUser">Логин</label>
+            <input id="syncUser" class="text-input" type="text" placeholder="pavel" autocomplete="username" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="syncPass">Пароль (от 4 символов)</label>
+            <input id="syncPass" class="text-input" type="password" placeholder="123456" autocomplete="current-password" />
+          </div>
+        </div>
+        <div class="w-row" style="margin-top: 12px;">
+          <button type="button" id="btnSyncLogin" class="btn btn-primary">Войти</button>
+          <button type="button" id="btnSyncRegister" class="btn">Создать аккаунт</button>
+        </div>
+      </div>
+
+      <div id="syncLoggedIn" hidden>
+        <div class="w-notice ok">
+          <span id="syncAccountInfo">Подключено</span>
+          <div class="w-row">
+            <button type="button" id="btnSyncNow" class="btn btn-sm">Синхронизировать</button>
+            <button type="button" id="btnSyncLogout" class="btn btn-sm btn-danger">Выйти</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="syncStatusBox" class="w-notice" hidden>
+        <span id="syncStatusText"></span>
+      </div>
+    </section>
+
+    <!-- 3. Built-in Translator -->
+    <section class="w-card">
+      <div class="w-card-head">
+        <div>
+          <h2 class="w-card-title">Встроенный переводчик</h2>
+          <p class="w-card-desc">Переводит страницы через ПКМ или автоматически; сайты-исключения настраиваются в меню и настройках</p>
+        </div>
+      </div>
+
+      <div class="setting-row" style="padding: 4px 0; border: none;">
+        <div class="setting-info">
+          <div class="setting-name">Язык перевода</div>
+        </div>
+        <select id="trLangSelect" class="select-input">
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+          <option value="uk">Українська</option>
+          <option value="de">Deutsch</option>
+          <option value="fr">Français</option>
+          <option value="es">Español</option>
+          <option value="zh-CN">中文</option>
+          <option value="ja">日本語</option>
+        </select>
+      </div>
+
+      <div class="setting-row" style="padding: 4px 0; border: none;">
+        <div class="setting-info">
+          <div class="setting-name">Автоперевод иностранных сайтов</div>
+          <div class="setting-desc">Автоматически переводить открытые страницы, кроме сайтов из списка исключений</div>
+        </div>
+        <button type="button" id="trAutoSwitch" class="switch" role="switch" aria-checked="false"></button>
+      </div>
+    </section>
+
+    <footer class="w-footer">
+      <span class="w-card-desc">Эти параметры всегда доступны в Настройках</span>
+      <button type="button" id="btnFinish" class="btn btn-primary">Начать работу</button>
+    </footer>
+  </main>
+
+  <script src="/pages/pages.js"></script>
+  <script src="/pages/welcome.js"></script>
+</body>
+</html>

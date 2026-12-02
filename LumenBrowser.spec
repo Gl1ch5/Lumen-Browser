@@ -20,6 +20,8 @@ hiddenimports = [
     'webview',
     'webview.util',
     'sqlite3',
+    'cryptography',
+    'cryptography.hazmat.primitives.ciphers.aead',
 ]
 hiddenimports += collect_submodules('clr_loader')
 

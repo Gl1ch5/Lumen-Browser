@@ -527,6 +527,9 @@
         else if (msg.mode === 'proxy') renderProxy(msg.data || {});
         else if (msg.mode === 'tools') renderTools(msg.data || {});
         else if (msg.mode === 'cookies') renderCookies(msg.data || {});
+        else if (msg.mode === 'page_context' && window.LumenContextMenu) {
+          window.LumenContextMenu.render(root, msg.data || {}, theme, send, syncHeight);
+        }
       } else if (msg.type === 'tools_update' && currentMode === 'tools') {
         applyTheme(theme, colorMode, msg.adaptiveTheme);
         renderTools(msg);

@@ -575,3 +575,49 @@ html, body {
   height: 28px;
   font-size: 12px;
 }
+
+/* ============ Page Custom Context Menu ============ */
+.ctx-menu-list {
+  gap: 2px;
+}
+
+.ctx-nav-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.ctx-nav-btn {
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.ctx-nav-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.ctx-nav-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hairline);
+}
+.ctx-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ctx-nav-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ctx-accent-item .menu-icon {
+  color: var(--accent);
+}

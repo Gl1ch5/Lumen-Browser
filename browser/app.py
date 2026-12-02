@@ -37,6 +37,8 @@ from System.Threading.Tasks import Task, TaskScheduler
 import Microsoft.Web.WebView2.Core as WVCore
 from Microsoft.Web.WebView2.WinForms import WebView2
 
+from .chrome_import import inject_cookies_into_webview
+from .context_menu import execute_page_context_cmd
 from .memory import get_browser_memory_mb
 from .paths import get_webview_userdata_dir, resource_path
 from .proxy import (
@@ -47,6 +49,7 @@ from .proxy import (
 )
 from .server import LocalBrowserServer
 from .storage import BrowserStorage, normalize_input_to_url
+from .sync_client import sync_pull_and_merge, sync_push
 from .tab import BrowserTab
 from .tools_features import (
     PIP_TOGGLE_JS,
@@ -156,7 +159,8 @@ class BrowserApp:
         self._state_dirty: bool = False
         self._last_status_text: str = ""
         self._closing: bool = False
-
+        self._pending_import_cookies: list[dict[str, Any]] = []
+        self._sync_timer: Any = None
         # Build main WinForms shell
         self.form = MainBrowserForm(self)
         self._restore_window_bounds()
@@ -436,13 +440,15 @@ class BrowserApp:
                 restored = True
 
         if not restored:
-            start_url = (
-                "https://www.google.com"
-                if self.settings.get("homepage_mode") == "google_web"
-                else "lumen://newtab"
-            )
+            if not self.settings.get("onboarding_done", False) and not os.environ.get("LUMEN_SKIP_WELCOME"):
+                start_url = "lumen://welcome"
+            elif self.settings.get("homepage_mode") == "google_web":
+                start_url = "https://www.google.com"
+            else:
+                start_url = "lumen://newtab"
             self.create_tab(url=start_url, activate=True)
 
+        self._startup_sync_pull()
     def _on_chrome_ready(self, sender: Any, args: Any) -> None:
         if not args.IsSuccess:
             logger.error("Chrome WebView2 failed: %s", args.InitializationException)
@@ -909,14 +915,27 @@ class BrowserApp:
             h = int(52 * scale)
             x = top_left.X + root_w - w - int(16 * scale)
             y = top_left.Y + int(10 * scale)
+        elif mode == "page_context":
+            w = int(308 * scale)
+            h = int(420 * scale)
+            sx = int((anchor or {}).get("screen_x", top_left.X + 40))
+            sy = int((anchor or {}).get("screen_y", top_left.Y + 40))
+            scr = WinForms.Screen.FromPoint(Point(sx, sy))
+            wa = scr.WorkingArea
+            x = max(wa.Left + 4, min(sx, wa.Right - w - 4))
+            y = max(wa.Top + 4, min(sy, wa.Bottom - int(160 * scale)))
+            h = min(h, max(int(120 * scale), wa.Bottom - wa.Top - 12))
+            self._overlay_mode = mode
+            self.overlay_form.Location = Point(x, y)
+            self.overlay_form.Size = Size(w, h)
         else:
             return
 
-        h = min(h, max(int(52 * scale), root_h - self.chrome_panel.Height - int(20 * scale)))
-        self._overlay_mode = mode
-        self.overlay_form.Location = Point(x, y)
-        self.overlay_form.Size = Size(w, h)
-
+        if mode != "page_context":
+            h = min(h, max(int(52 * scale), root_h - self.chrome_panel.Height - int(20 * scale)))
+            self._overlay_mode = mode
+            self.overlay_form.Location = Point(x, y)
+            self.overlay_form.Size = Size(w, h)
         try:
             self.overlay_webview.CoreWebView2.MemoryUsageTargetLevel = (
                 WVCore.CoreWebView2MemoryUsageTargetLevel.Normal
@@ -965,7 +984,7 @@ class BrowserApp:
 
         if not self.overlay_form.Visible:
             self.overlay_form.Show(self.form)
-        if mode in ("find", "menu", "tab_context", "downloads", "proxy", "tools", "cookies"):
+        if mode in ("find", "menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
             self.overlay_form.Activate()
             try:
                 self.overlay_webview.Focus()
@@ -976,11 +995,20 @@ class BrowserApp:
         if not self._overlay_mode or not self.overlay_form.Visible:
             return
         scale = self._dpi_scale()
+        if self._overlay_mode == "page_context":
+            scr = WinForms.Screen.FromControl(self.overlay_form)
+            wa = scr.WorkingArea
+            max_h = max(int(100 * scale), wa.Bottom - wa.Top - 12)
+            target_h = max(int(48 * scale), min(int(round(css_height * scale)), max_h))
+            if abs(self.overlay_form.Height - target_h) > 2:
+                self.overlay_form.Height = target_h
+            if self.overlay_form.Bottom > wa.Bottom - 4:
+                self.overlay_form.Top = max(wa.Top + 4, wa.Bottom - target_h - 4)
+            return
         max_h = max(int(60 * scale), self.content_panel.Height - int(24 * scale))
         target_h = max(int(48 * scale), min(int(round(css_height * scale)), max_h))
         if abs(self.overlay_form.Height - target_h) > 2:
             self.overlay_form.Height = target_h
-
     def _refresh_downloads_overlay(self) -> None:
         if self._overlay_mode == "downloads" and self.overlay_form.Visible:
             self._post_to_overlay({"type": "downloads_update", "items": self.storage.get_downloads(20)})
@@ -1003,9 +1031,8 @@ class BrowserApp:
             self._post_to_chrome({"type": "collapse_url"})
 
     def _on_overlay_deactivate(self, sender: Any, e: Any) -> None:
-        if self._overlay_mode in ("menu", "tab_context", "downloads", "proxy", "tools", "cookies"):
+        if self._overlay_mode in ("menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
             self.dismiss_overlay()
-
     # ---- Chrome & Overlay WebMessage Dispatch ----
 
     def _on_chrome_message(self, sender: Any, args: Any) -> None:
@@ -1066,6 +1093,7 @@ class BrowserApp:
                     self.active_tab.url, self.active_tab.title, self.active_tab.favicon
                 )
                 self.emit_state()
+                self._schedule_sync_push()
         elif action == "open_menu":
             if self._overlay_mode == "menu":
                 self.dismiss_overlay()
@@ -1148,6 +1176,8 @@ class BrowserApp:
             self._execute_proxy_cmd(str(msg.get("cmd", "")), msg)
         elif action == "tools_cmd":
             self._execute_tools_cmd(str(msg.get("cmd", "")), msg)
+        elif action == "page_ctx_cmd":
+            execute_page_context_cmd(self, str(msg.get("cmd", "")), msg)
         elif action == "download_cmd":
             self.handle_download_action(msg)
             self._refresh_downloads_overlay()
@@ -1454,9 +1484,16 @@ class BrowserApp:
     def _on_http_action(self, action: str, payload: dict[str, Any]) -> Any:
         if action == "settings_updated":
             self.ui_invoke(lambda: self.apply_updated_settings(payload))
+            self._schedule_sync_push()
             return True
         if action == "bookmarks_changed":
             self.ui_invoke(self.emit_state)
+            self._schedule_sync_push()
+            return True
+        if action == "apply_imported_cookies":
+            cookies = payload.get("cookies") or []
+            if isinstance(cookies, list) and cookies:
+                self.ui_invoke(lambda: self.apply_imported_cookies(cookies))
             return True
         if action == "download_action":
             self.ui_invoke(lambda: self.handle_download_action(payload))
@@ -1527,8 +1564,97 @@ class BrowserApp:
             except Exception:
                 logger.exception("ClearBrowsingDataAsync failed")
 
-    # ---- Memory Saver & Telemetry ----
+    # ---- Imported Cookies, Page Toasts & Cloud Sync ----
 
+    def apply_imported_cookies(self, cookies: list[dict[str, Any]]) -> int:
+        if not cookies:
+            return 0
+        target_core = None
+        if self.active_tab and self.active_tab.core is not None and not self.active_tab.private:
+            target_core = self.active_tab.core
+        else:
+            for t in self.tabs:
+                if t.core is not None and not t.private:
+                    target_core = t.core
+                    break
+        if target_core is None:
+            self._pending_import_cookies.extend(cookies)
+            return 0
+        return inject_cookies_into_webview(target_core, cookies)
+
+    def flush_pending_cookies(self, core: Any) -> None:
+        if not self._pending_import_cookies or core is None:
+            return
+        batch = list(self._pending_import_cookies)
+        self._pending_import_cookies.clear()
+        inject_cookies_into_webview(core, batch)
+
+    def show_page_toast(self, text: str, duration_ms: int = 3200) -> None:
+        if not text:
+            return
+        self.update_status_bar_text(text)
+        t = self.active_tab
+        if t is None or t.core is None or t._disposed:
+            return
+        js = f"""
+        (() => {{
+          try {{
+            let el = document.getElementById('lumen-page-toast');
+            if (!el) {{
+              el = document.createElement('div');
+              el.id = 'lumen-page-toast';
+              el.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:2147483647;max-width:440px;padding:8px 12px;border-radius:8px;background:rgba(24,24,27,0.94);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);font:500 12.5px/1.35 "Segoe UI",Inter,sans-serif;pointer-events:none;transition:opacity 150ms ease;';
+              (document.body || document.documentElement).appendChild(el);
+            }}
+            el.textContent = {json.dumps(text)};
+            el.style.opacity = '1';
+            clearTimeout(window.__lumenToastTimer);
+            window.__lumenToastTimer = setTimeout(() => {{
+              if (el) el.style.opacity = '0';
+            }}, {int(duration_ms)});
+          }} catch (e) {{}}
+        }})()
+        """
+        try:
+            t.core.ExecuteScriptAsync(js)
+        except Exception:
+            pass
+
+    def _startup_sync_pull(self) -> None:
+        if not (self.settings.get("sync_user") and self.settings.get("sync_token")):
+            return
+        import threading
+
+        def _worker() -> None:
+            proxy_url = self.server._get_sync_proxy_url()
+            res = sync_pull_and_merge(self.storage, local_proxy_url=proxy_url)
+            if res.get("ok") and res.get("settings"):
+                self.ui_invoke(lambda: self.apply_updated_settings(res["settings"]))
+
+        threading.Thread(target=_worker, name="LumenStartupSync", daemon=True).start()
+
+    def _schedule_sync_push(self) -> None:
+        if self._closing or not (self.settings.get("sync_user") and self.settings.get("sync_token")):
+            return
+        import threading
+
+        if self._sync_timer is not None:
+            try:
+                self._sync_timer.cancel()
+            except Exception:
+                pass
+
+        def _push() -> None:
+            if self._closing:
+                return
+            proxy_url = self.server._get_sync_proxy_url()
+            sync_push(self.storage, local_proxy_url=proxy_url)
+
+        self._sync_timer = threading.Timer(2.5, _push)
+        self._sync_timer.daemon = True
+        self._sync_timer.start()
+
+    # ---- Memory Saver & Telemetry ----
     def register_webview_pid(self, pid: int) -> None:
         if pid > 0:
             self.webview_pids.add(pid)

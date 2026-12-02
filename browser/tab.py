@@ -16,13 +16,20 @@ from System.Threading.Tasks import Task, TaskScheduler
 import Microsoft.Web.WebView2.Core as WVCore
 from Microsoft.Web.WebView2.WinForms import WebView2
 
+from .context_menu import attach_context_menu
 from .memory import is_blocked_tracker_url
+from .proxy import extract_host
 from .storage import shorten_display_url
 from .theme_utils import compute_adaptive_palette
 from .tools_features import (
     build_sponsorblock_js,
     extract_youtube_video_id,
     fetch_sponsorblock_segments,
+)
+from .translator import (
+    add_host_to_translate_blacklist,
+    maybe_auto_translate_tab,
+    restore_tab_original,
 )
 
 SITE_THEME_SAMPLER_JS = r"""
@@ -297,6 +304,7 @@ INTERNAL_PAGES = {
     "downloads": "pages/downloads.html",
     "bookmarks": "pages/bookmarks.html",
     "settings": "pages/settings.html",
+    "welcome": "pages/welcome.html",
 }
 
 INTERNAL_TITLES = {
@@ -305,8 +313,8 @@ INTERNAL_TITLES = {
     "downloads": "Downloads",
     "bookmarks": "Bookmarks",
     "settings": "Settings",
+    "welcome": "Настройка Lumen",
 }
-
 
 class BrowserTab:
     """Single browser tab with full Chromium WebView2 lifecycle & low-RAM suspension/discard."""
@@ -497,13 +505,15 @@ class BrowserTab:
         core.NewWindowRequested += self._on_new_window_requested
         core.DownloadStarting += self._on_download_starting
         core.ProcessFailed += self._on_process_failed
+        core.WebMessageReceived += self._on_web_message
+        attach_context_menu(self)
+        self.app.flush_pending_cookies(core)
 
         # Register browser process PID for real RAM monitoring
         try:
             self.app.register_webview_pid(int(core.BrowserProcessId))
         except Exception:
             pass
-
         # If this tab was created for a deferred window.open() popup, hand over CoreWebView2
         if self._pending_newwin_args is not None:
             try:
@@ -1085,6 +1095,7 @@ class BrowserTab:
                     self.apply_auto_dark(resample_after=True)
                     self.sample_site_theme(schedule_spa_retry=True)
                     self.apply_sponsorblock()
+                    maybe_auto_translate_tab(self)
             except Exception:
                 pass
         self.app.emit_state()
@@ -1212,6 +1223,28 @@ class BrowserTab:
             self.app.register_download(op, filename, orig_path)
         except Exception:
             logger.exception("DownloadStarting error")
+
+    def _on_web_message(self, sender: Any, args: Any) -> None:
+        if self._disposed:
+            return
+        try:
+            msg = json.loads(args.WebMessageAsJson)
+        except Exception:
+            return
+        if not isinstance(msg, dict):
+            return
+        if msg.get("__lumen") == "translate":
+            cmd = str(msg.get("cmd") or "")
+            if cmd == "restore":
+                restore_tab_original(self)
+            elif cmd == "blacklist_and_restore":
+                host = extract_host(self.url)
+                if host:
+                    cur_bl = str(self.app.settings.get("translate_blacklist") or "")
+                    new_bl = add_host_to_translate_blacklist(cur_bl, host)
+                    self.app.apply_updated_settings(self.app.storage.update_settings({"translate_blacklist": new_bl}))
+                    self.app.show_page_toast(f"{host} добавлен в исключения переводчика")
+                restore_tab_original(self)
 
     def _on_process_failed(self, sender: Any, args: Any) -> None:
         logger.warning("WebView2 process failed on tab %s; recovering", self.id)

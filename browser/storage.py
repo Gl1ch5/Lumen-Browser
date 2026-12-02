@@ -37,6 +37,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "download_dir": "",        # empty -> system Downloads
     "hardware_accel": True,
     "show_ram_pill": True,
+    "onboarding_done": False,
+    "translate_target_lang": "ru",
+    "translate_auto": False,
+    "translate_blacklist": "",
+    "sync_url": "https://grzxk.ru/lumen-sync",
+    "sync_user": "",
+    "sync_token": "",
+    "sync_last_at": 0,
 }
 
 SEARCH_ENGINES: dict[str, str] = {
@@ -95,6 +103,7 @@ def shorten_display_url(url: str) -> str:
             "downloads": "lumen / downloads",
             "bookmarks": "lumen / bookmarks",
             "settings": "lumen / settings",
+            "welcome": "lumen / welcome",
         }
         return labels.get(page, f"lumen / {page or 'newtab'}")
     try:

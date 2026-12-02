@@ -169,13 +169,47 @@ def _run_self_test(app, out_dir: str) -> None:
                 capture_form("08_overlay_tools", app.overlay_form)
                 app.dismiss_overlay()
                 app.apply_updated_settings(app.storage.update_settings({"theme": "fluent", "color_mode": "dark", "adaptive_font": False}))
+                app.open_or_focus_internal("welcome")
+                report["steps"].append({"stage": "welcome_page"})
+                state["stage"] = 10
+                return
+
+            if st == 10:
+                capture_form("09_welcome")
+                app.show_overlay(
+                    "page_context",
+                    data={
+                        "internal": False,
+                        "canGoBack": True,
+                        "canGoForward": False,
+                        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                        "host": "youtube.com",
+                        "hasLink": True,
+                        "linkUri": "https://www.youtube.com",
+                        "hasMedia": True,
+                        "mediaKind": "video",
+                        "mediaSrc": "",
+                        "hasSelection": True,
+                        "selectionText": "Пример выделения",
+                        "translated": False,
+                        "translateBlocked": False,
+                        "targetLang": "ru",
+                    },
+                    anchor={"screen_x": 380, "screen_y": 240},
+                )
+                report["steps"].append({"stage": "page_context", "visible": bool(app.overlay_form.Visible)})
+                state["stage"] = 11
+                return
+
+            if st == 11:
+                capture_form("10_page_context", app.overlay_form)
+                app.dismiss_overlay()
                 report["ok"] = len(report["errors"]) == 0
                 (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
                 timer.Stop()
                 app.form.Close()
         except Exception as exc:
             report["errors"].append(f"stage {state['stage']}: {exc}")
-            report["ok"] = False
             (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
             timer.Stop()
             app.form.Close()
@@ -192,6 +226,8 @@ def main() -> int:
         from System.Threading import ApartmentState, Thread, ThreadStart
 
         self_test_dir = sys.argv[2] if (len(sys.argv) >= 3 and sys.argv[1] == "--self-test") else None
+        if self_test_dir:
+            os.environ["LUMEN_SKIP_WELCOME"] = "1"
         err_box: list[BaseException] = []
 
         def _sta_entry() -> None:

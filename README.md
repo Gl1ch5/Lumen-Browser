@@ -1,32 +1,41 @@
 # Lumen Browser
 
-A fast, ultra-minimalist single-row desktop browser for Windows 11 built on Python + Edge WebView2 (`pythonnet` / `WinForms`). Built to stay lightweight on RAM, avoid visual clutter, and pack the tools people usually install five separate extensions for right out of the box.
+A fast, ultra-minimalist single-row desktop browser for Windows 11 built on Python + Edge WebView2 (`pythonnet` / `WinForms`). Designed to keep RAM low, remove visual clutter, and ship everyday power tools right out of the box.
 
-## What It Does
+![Lumen Browser Home](docs/screenshots/home.png)
 
-- **Ultra-slim 34px single-row bar**: tabs, navigation (`Back` / `Forward` / `Reload`), shortened URL pill, proxy padlock, tools button, and a universal menu/download button sit on one symmetric bar.
-- **Adaptive tab & URL strip**: when you open lots of tabs, the URL pill shrinks automatically (`url-compact` / `url-mini`) and tabs smoothly collapse down to `26px` icon tiles. Supports drag-to-reorder, pinning, muting, tab sleeping, middle-click close, and right-click menu. Clicking the URL pill or pressing `Ctrl+L` expands it back to full width.
-- **Three built-in themes + custom scrollbars**:
-  - **Windows 11 Fluent UI** (default, Mica surfaces, custom Fluent SVG icons, flush Win11 caption controls)
-  - **macOS** (SF-style 1.5px icons, traffic lights)
-  - **One UI** (rounded pill geometry, 2px icons)
-  - Each theme has its own Light/Dark mode and custom adapted scrollbars across both internal pages and websites.
-- **Adaptive Site Tint**: optional toggle that samples the top bar and accent color of the active website (e.g. YouTube's dark `#0f0f0f` header) so the browser top bar blends directly into the page, while checking WCAG contrast so text and icons always stay readable.
-- **Auto-Dark for Light Websites**: detects predominantly white/light pages (like Gmail or docs) when Dark mode is active and darkens them automatically while keeping images, videos, and backgrounds un-inverted.
-- **Custom Browser Font + Website Font Mode**: ships with a clean bundled variable font (`Inter` / `Nunito Sans`) and an optional toggle (`Use website font`) that adapts the browser bar and menus to the font of whichever site you're on.
+## Feature Showcase
+
+| Custom Right-Click Menu | First-Run Setup & Chrome Import | Tools & Extensions |
+| :---: | :---: | :---: |
+| ![Custom Context Menu](docs/screenshots/context_menu.png) | ![Welcome & Chrome Migration](docs/screenshots/welcome.png) | ![Tools Popover](docs/screenshots/tools.png) |
+
+| Settings & Themes | macOS Theme + Menu |
+| :---: | :---: |
+| ![Settings](docs/screenshots/settings.png) | ![macOS Style](docs/screenshots/macos_menu.png) |
+
+## What's Inside
+
+- **Ultra-slim 34px single-row bar**: tabs, navigation (`Back` / `Forward` / `Reload`), shortened URL pill, proxy padlock, tools button, and universal menu/downloads indicator in one symmetric row.
+- **Custom Themed Context Menu (Right-Click)**:
+  - Replaces the stock WebView2 menu with a compact themed menu (`Back`, `Forward`, `Reload`, `Translate` strip at the top).
+  - **One-click Save Image / Video Frame as JPG**: right-click any image, canvas, CSS background, or **paused/playing video** (including YouTube) and save directly to `Downloads` as a `.jpg` with zero confirmation dialogs.
+  - **Built-in Page & Selection Translator**: translates full pages or selected text using free APIs, with a floating `Original` / `Never translate site` bar and a configurable domain blacklist.
+  - **Quick actions**: open/copy link, copy/search/translate selection, Picture-in-Picture, unlock copy/right-click, print/PDF, DevTools.
+- **First-Run Onboarding (`lumen://welcome`) & Chrome Migration**:
+  - Imports **bookmarks**, **speed-dial shortcuts**, **history**, and **cookies** (decrypted from Chrome `v10`/`v11`/DPAPI or imported from JSON/`cookies.txt`) directly into WebView2 so you stay signed in across sites.
+- **Lightweight Account Sync (`login + password`)**:
+  - Syncs settings, bookmarks, shortcuts, recent history, and translator/proxy blacklists across devices using just a username and password (from 4+ chars / 6 digits, no email or verification codes).
+- **Adaptive Tab & URL Strip**: automatically compacts the URL pill (`url-compact` / `url-mini`) and collapses tabs down to `26px` icon tiles when many tabs are open; supports drag-to-reorder, pinning, muting, sleeping, and middle-click close.
+- **Three Built-in Themes + Custom Scrollbars**:
+  - **Windows 11 Fluent UI** (default), **macOS**, and **One UI**, each with Dark/Light modes and custom scrollbars injected into websites.
+- **Adaptive Site Tint, Auto-Dark & Website Font Mode**:
+  - Blends the top bar and accent color into the active website with automatic WCAG contrast checks, darkens bright white sites in Dark mode without inverting media, and optionally adapts UI fonts to the active website.
 - **Built-in Proxy & Instant Blacklist Bypass**:
-  - Supports **HTTP**, **HTTPS**, **SOCKS4/4a**, and **SOCKS5** (with optional login/password).
-  - Runs an in-process async IOCP proxy router (`127.0.0.1`), so toggling proxy, switching servers, or editing the blacklist applies immediately without restarting the browser.
-  - **Reliable bypass**: blacklisted domains, wildcards (`*.ru`), URLs, IP/CIDRs (`192.168.0.0/16`), and local LAN addresses connect directly and drop stale keep-alive proxy tunnels immediately so bypassed traffic never leaks back through the proxy.
-  - Quick padlock button on the bar lets you bypass or re-route the current site in one click.
-- **Tools & Built-in Extensions (`Tools` button)**:
-  - **Cookie Extractor**: reads all cookies for the current site (including `HttpOnly` and `Secure`), lets you inspect/copy individual values, or export everything to clipboard as **JSON** or **Netscape `cookies.txt`** (`yt-dlp` / `curl` ready).
-  - **YouTube SponsorBlock**: automatically skips sponsor segments, intros, outros, and self-promos using the SponsorBlock API.
-  - **Tracker Blocker**: blocks common ad and analytics domains without extra memory overhead.
-  - **Unlock Copy & Right-Click**: removes `contextmenu` / `selectstart` / `copy` locks on restrictive pages.
-  - **Picture-in-Picture**: pops any playing video into a floating PiP window.
-- **Universal Menu / Downloads Button**: stays as a clean `⋯` menu button in normal browsing; when a download starts, morphs into a live radial progress indicator (click once for Downloads, click again or right-click for the main Menu).
-- **Low-RAM Engine**: shared WebView2 environment, lazy session restore (`0 MB` for background tabs until clicked), automatic renderer suspension (`TrySuspendAsync`), deep tab unloading, and live RAM readout.
+  - Supports **HTTP**, **HTTPS**, **SOCKS4/4a**, and **SOCKS5** via an in-process async IOCP router (`127.0.0.1`) with instant toggling, CIDR/wildcard bypass rules, and immediate drop of stale tunnels.
+- **Built-in Power Tools (`Tools` button)**:
+  - **Cookie Extractor** (inspect, copy JSON or Netscape `cookies.txt`), **YouTube SponsorBlock**, **Tracker Blocker**, **Unlock Copy & Right-Click**, **Picture-in-Picture**, and live **RAM telemetry / Free idle**.
+- **Low-RAM Engine**: shared WebView2 environment, lazy session restore (`0 MB` for background tabs until clicked), automatic `TrySuspendAsync` tab sleeping, and deep tab unloading.
 
 ## Shortcuts
 
@@ -43,7 +52,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-To build a standalone single-file `LumenBrowser.exe`:
+Build standalone `dist/LumenBrowser.exe`:
 
 ```bat
 build.bat
@@ -60,22 +69,19 @@ python tests/test_hidden_gui.py source
 
 ## О проекте (Русский)
 
-**Lumen Browser** — лёгкий минималистичный браузер под Windows 11 на базе Python + Edge WebView2 (`pythonnet` / `WinForms`). Вся панель управления умещается в одну узкую полоску `34px`, не жрёт лишнюю оперативку и уже содержит внутри те вещи, ради которых обычно ставят пачку расширений.
+**Lumen Browser** — лёгкий минималистичный браузер под Windows 11 на базе Python + Edge WebView2 (`pythonnet` / `WinForms`). Вся панель управления умещается в одну узкую полоску `34px`, бережно расходует ОЗУ и уже включает функции, ради которых обычно ставят несколько расширений.
 
 ### Основные возможности
 
-- **Узкая симметричная панель (34 px)**: вкладки, кнопки навигации, сокращённый адрес, иконка прокси (замочек), кнопка инструментов и универсальная кнопка меню/загрузок. При большом числе вкладок строка адреса сама сжимается, чтобы вкладкам хватало места, а при клике или `Ctrl+L` раскрывается обратно.
-- **3 темы оформления + свои скроллбары**: **Windows 11 Fluent UI** (по умолчанию), **macOS** и **One UI** (светлая и тёмная), с адаптированными скроллбарами под каждую тему даже на обычных сайтах.
-- **Адаптивная тема под сайт (`Adaptive site tint`)**: отдельный переключатель — берёт цвет шапки и акцент активного сайта (например, чёрный верх на YouTube), сливает верхнюю панель со страницей и автоматически проверяет контраст текста, чтобы всё всегда читалось.
-- **Авто-тёмная тема для белых сайтов**: отдельный переключатель — находит преимущественно светлые сайты (например, Gmail) и перекрашивает их в тёмные тона, не ломая картинки и видео.
-- **Кастомный шрифт + режим шрифта сайта**: в браузере используется встроенный шрифт (`Inter`), а в инструментах есть фановый переключатель `Use website font`, который подстраивает шрифт всего интерфейса браузера под шрифт открытого сайта.
-- **Встроенный прокси и быстрый чёрный список (обход)**:
-  - Поддержка **HTTP**, **HTTPS**, **SOCKS4/4a** и **SOCKS5** (включая логин/пароль).
-  - Свой локальный асинхронный роутер внутри браузера — все изменения, переключения и обход работают мгновенно без перезапуска и без залипания старых соединений.
-  - Чёрный список принимает домены, маски (`*.ru`), ссылки и подсети (`192.168.0.0/16`). Добавить текущий сайт в обход можно в один клик через замочек на панели.
-- **Кнопка «Инструменты»**:
-  - **Cookie Extractor**: вытаскивает все cookie сайта (включая `HttpOnly`), даёт скопировать нужную по клику или выгрузить всё в буфер обмена в **JSON** или **Netscape `cookies.txt`** (для `yt-dlp`, `curl` и т.п.).
-  - **YouTube SponsorBlock**: автоматически пропускает рекламные интеграции, интро и аутро на YouTube.
-  - **Tracker Blocker**, **Разблокировка копирования/ПКМ**, **Картинка в картинке (PiP)** и сброс RAM неактивных вкладок.
-- **Универсальная кнопка меню / загрузок**: в обычном режиме работает как меню `⋯`; при скачивании показывает круговой прогресс загрузки (клик — загрузки, повторный клик или ПКМ — основное меню).
-- **Экономия памяти**: единый процесс WebView2, ленивое восстановление вкладок (`0 MB` до клика), авто-сон и глубокая выгрузка неактивных вкладок.
+- **Кастомное меню по ПКМ**:
+  - Полностью заменяет системное меню WebView2, подстраивается под тему браузера и содержит верхнюю панель быстрых действий (`Назад`, `Вперёд`, `Обновить`, `Перевести`).
+  - **Мгновенное сохранение картинки или кадра видео в `.jpg`**: кликните ПКМ по любой картинке или видео (даже на паузе на YouTube) и нажмите `Сохранить картинку как JPG` / `Сохранить кадр как JPG` — файл сразу сохраняется в `Загрузки` без диалогов подтверждения.
+  - **Встроенный бесплатный переводчик**: переводит страницу целиком или выделенный фрагмент; в нижней плашке и в меню ПКМ можно одним кликом добавить сайт в исключения («Не переводить сайт»), а весь список и язык настраиваются в `Настройках`.
+- **Стартовый экран (`lumen://welcome`) и перенос из Google Chrome**:
+  - При первом запуске предлагает перенести **закладки**, **быстрые кнопки**, **историю** и **куки** (чтобы не авторизовываться заново на сайтах), а также поддерживает импорт `cookies.json` / `cookies.txt`.
+- **Облачная синхронизация по логину и паролю**:
+  - Простая регистрация и вход только по логину и паролю (достаточно даже 4–6 цифр), без почты и кодов подтверждения. Синхронизирует настройки, закладки, быстрые кнопки и списки исключений.
+- **3 темы оформления + свои скроллбары**: **Windows 11 Fluent UI** (по умолчанию), **macOS** и **One UI** (светлая и тёмная), со стилизованными скроллбарами даже на внешних сайтах.
+- **Адаптивная тема под сайт, авто-тёмный режим и шрифт сайта**: подстраивает цвет панели под шапку сайта с проверкой контраста, затемняет светлые сайты (например, Gmail) без инверсии картинок и при желании подхватывает шрифт сайта.
+- **Встроенный прокси и мгновенный чёрный список**: HTTP, HTTPS, SOCKS4/4a и SOCKS5 через локальный асинхронный роутер без перезапуска браузера, с обходом по доменам, маскам (`*.ru`) и подсетям (`192.168.0.0/16`).
+- **Инструменты (`Tools`) и экономия памяти**: **Cookie Extractor** (JSON / `cookies.txt`), **YouTube SponsorBlock**, **Tracker Blocker**, **Разблокировка копирования/ПКМ**, **PiP**, ленивое восстановление вкладок (`0 MB` до клика), авто-сон и глубокая выгрузка неактивных вкладок.

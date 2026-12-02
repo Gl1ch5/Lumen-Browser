@@ -33,7 +33,13 @@ from browser.tools_features import (
     format_cookies_json,
     format_cookies_netscape,
 )
-
+from browser.chrome_import import parse_cookies_file_content
+from browser.sync_client import export_sync_payload, merge_sync_payload
+from browser.translator import (
+    add_host_to_translate_blacklist,
+    is_translate_blocked,
+    remove_host_from_translate_blacklist,
+)
 
 def test_url_helpers() -> None:
     assert normalize_input_to_url("google.com") == "https://google.com"
@@ -383,6 +389,38 @@ def test_memory_telemetry() -> None:
     assert mem["total_mb"] > 0 and mem["app_mb"] > 0 and mem["process_count"] >= 1
 
 
+def test_translator_blacklist_and_chrome_parsers() -> None:
+    bl = add_host_to_translate_blacklist("", "https://github.com/Gl1ch5")
+    assert is_translate_blocked("https://gist.github.com/foo", bl)
+    assert not is_translate_blocked("https://example.com", bl)
+    bl2 = remove_host_from_translate_blacklist(bl, "github.com")
+    assert not is_translate_blocked("https://github.com", bl2)
+
+    json_ck = parse_cookies_file_content('[{"name":"SID","value":"123","domain":".google.com","path":"/","secure":true}]')
+    assert len(json_ck) == 1 and json_ck[0]["name"] == "SID" and json_ck[0]["secure"] is True
+
+    net_ck = parse_cookies_file_content("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1800000000\tPREF\tabc\n")
+    assert len(net_ck) == 1 and net_ck[0]["domain"] == ".youtube.com" and net_ck[0]["value"] == "abc"
+
+
+def test_sync_payload_merge() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        st1 = BrowserStorage(os.path.join(td, "s1.db"))
+        st1.add_bookmark("https://example.org/a", "Example A")
+        st1.add_shortcut("ExA", "https://example.org/a")
+        st1.update_settings({"translate_target_lang": "en", "translate_blacklist": "vk.com"})
+        payload = export_sync_payload(st1)
+
+        st2 = BrowserStorage(os.path.join(td, "s2.db"))
+        merged = merge_sync_payload(st2, payload)
+        assert merged["translate_target_lang"] == "en"
+        assert "vk.com" in merged["translate_blacklist"]
+        assert any(b["url"] == "https://example.org/a" for b in st2.get_bookmarks())
+        assert any(sc["url"] == "https://example.org/a" for sc in st2.get_shortcuts())
+        st1.close()
+        st2.close()
+
+
 if __name__ == "__main__":
     test_url_helpers()
     test_tracker_blocker()
@@ -392,4 +430,6 @@ if __name__ == "__main__":
     test_adaptive_palette_contrast()
     test_tools_features()
     test_memory_telemetry()
+    test_translator_blacklist_and_chrome_parsers()
+    test_sync_payload_merge()
     print("ALL CORE TESTS PASSED")

@@ -21,8 +21,10 @@ from .proxy import (
     remove_host_from_blacklist,
     test_proxy_connection,
 )
+from .chrome_import import import_from_chrome, inspect_chrome_profiles, parse_cookies_file_content
 from .storage import BrowserStorage, normalize_input_to_url
-
+from .sync_client import sync_login, sync_logout, sync_pull_and_merge, sync_push, sync_register
+from .translator import add_host_to_translate_blacklist, is_translate_blocked, remove_host_from_translate_blacklist
 
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -73,9 +75,8 @@ class LocalBrowserServer:
 
             def _read_json(self) -> dict[str, Any]:
                 length = int(self.headers.get("Content-Length") or 0)
-                if length <= 0 or length > 2 * 1024 * 1024:
+                if length <= 0 or length > 8 * 1024 * 1024:
                     return {}
-                raw = self.rfile.read(length)
                 try:
                     data = json.loads(raw.decode("utf-8"))
                     return data if isinstance(data, dict) else {}
@@ -162,10 +163,21 @@ class LocalBrowserServer:
                             "host_bypassed": bypassed,
                         }
                     )
+                elif path == "/api/chrome/inspect":
+                    self._send_json(inspect_chrome_profiles())
+                elif path == "/api/sync/status":
+                    s = parent.storage.get_settings()
+                    self._send_json(
+                        {
+                            "signed_in": bool(s.get("sync_user") and s.get("sync_token")),
+                            "user": s.get("sync_user", ""),
+                            "sync_url": s.get("sync_url", ""),
+                            "last_at": s.get("sync_last_at", 0),
+                        }
+                    )
                 elif path == "/api/suggest":
                     q = (qs.get("q") or [""])[0].strip()
                     local = parent.storage.search_suggestions(q, limit=5) if q else []
-                    remote: list[dict[str, Any]] = []
                     if q and len(q) >= 2 and "://" not in q and not q.startswith("lumen:"):
                         remote = parent._fetch_google_suggestions(q, limit=5)
                     settings = parent.storage.get_settings()
@@ -208,8 +220,9 @@ class LocalBrowserServer:
                         self._send_json({"error": "url_required"}, 400)
                         return
                     item = parent.storage.add_shortcut(title, url)
+                    if parent.on_action:
+                        parent.on_action("bookmarks_changed", {})
                     self._send_json(item)
-                elif path == "/api/downloads/clear":
                     parent.storage.clear_downloads()
                     self._send_json({"ok": True})
                 elif path == "/api/downloads/action":
@@ -241,8 +254,74 @@ class LocalBrowserServer:
                     if parent.on_action:
                         parent.on_action("settings_updated", updated)
                     self._send_json({"ok": True, "host": host, "bypassed": bool(bypass), "settings": updated})
+                elif path == "/api/chrome/import":
+                    res = import_from_chrome(
+                        parent.storage,
+                        profile=str(body.get("profile") or "Default"),
+                        import_bookmarks=bool(body.get("bookmarks", True)),
+                        import_shortcuts=bool(body.get("shortcuts", True)),
+                        import_history=bool(body.get("history", False)),
+                        import_cookies=bool(body.get("cookies", True)),
+                        close_chrome_if_locked=bool(body.get("close_chrome", False)),
+                    )
+                    cookies = res.pop("cookies", [])
+                    if cookies and parent.on_action:
+                        parent.on_action("apply_imported_cookies", {"cookies": cookies})
+                    if parent.on_action:
+                        parent.on_action("bookmarks_changed", {})
+                    self._send_json(res)
+                elif path == "/api/chrome/import_cookies_file":
+                    cookies = parse_cookies_file_content(str(body.get("content") or ""))
+                    if not cookies:
+                        self._send_json({"ok": False, "error": "Не найдены cookies в файле (поддерживаются JSON и cookies.txt)"})
+                        return
+                    if parent.on_action:
+                        parent.on_action("apply_imported_cookies", {"cookies": cookies})
+                    self._send_json({"ok": True, "count": len(cookies)})
+                elif path == "/api/sync/register":
+                    proxy_url = parent._get_sync_proxy_url()
+                    res = sync_register(parent.storage, str(body.get("user") or ""), str(body.get("pass") or ""), local_proxy_url=proxy_url)
+                    if res.get("ok") and parent.on_action:
+                        parent.on_action("settings_updated", parent.storage.get_settings())
+                    self._send_json(res)
+                elif path == "/api/sync/login":
+                    proxy_url = parent._get_sync_proxy_url()
+                    res = sync_login(parent.storage, str(body.get("user") or ""), str(body.get("pass") or ""), local_proxy_url=proxy_url)
+                    if res.get("ok") and parent.on_action:
+                        parent.on_action("settings_updated", parent.storage.get_settings())
+                    self._send_json(res)
+                elif path == "/api/sync/logout":
+                    proxy_url = parent._get_sync_proxy_url()
+                    res = sync_logout(parent.storage, local_proxy_url=proxy_url)
+                    if parent.on_action:
+                        parent.on_action("settings_updated", parent.storage.get_settings())
+                    self._send_json(res)
+                elif path == "/api/sync/now":
+                    proxy_url = parent._get_sync_proxy_url()
+                    pull = sync_pull_and_merge(parent.storage, local_proxy_url=proxy_url)
+                    if pull.get("ok"):
+                        push = sync_push(parent.storage, local_proxy_url=proxy_url)
+                        if parent.on_action:
+                            parent.on_action("settings_updated", parent.storage.get_settings())
+                        self._send_json({"ok": bool(push.get("ok")), "error": push.get("error", ""), "settings": parent.storage.get_settings()})
+                    else:
+                        self._send_json(pull)
+                elif path == "/api/translate/blacklist":
+                    host = extract_host(str(body.get("host", "")))
+                    if not host:
+                        self._send_json({"error": "host_required"}, 400)
+                        return
+                    cur = parent.storage.get_settings()
+                    bl = str(cur.get("translate_blacklist", "") or "")
+                    blocked = body.get("blocked")
+                    if blocked is None:
+                        blocked = not is_translate_blocked(host, bl)
+                    new_bl = add_host_to_translate_blacklist(bl, host) if blocked else remove_host_from_translate_blacklist(bl, host)
+                    updated = parent.storage.update_settings({"translate_blacklist": new_bl})
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json({"ok": True, "host": host, "blocked": bool(blocked), "settings": updated})
                 elif path == "/api/action":
-                    act = str(body.get("action", "")).strip()
                     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
                     res = parent.on_action(act, payload) if (parent.on_action and act) else None
                     self._send_json({"ok": True, "result": res})
@@ -266,8 +345,9 @@ class LocalBrowserServer:
                         return
                     if res == "shortcuts" and item_id.isdigit():
                         parent.storage.delete_shortcut(int(item_id))
+                        if parent.on_action:
+                            parent.on_action("bookmarks_changed", {})
                         self._send_json({"ok": True})
-                        return
                     if res == "downloads":
                         parent.storage.delete_download(item_id)
                         self._send_json({"ok": True})
@@ -289,6 +369,17 @@ class LocalBrowserServer:
             except Exception:
                 pass
             self._server = None
+    def _get_sync_proxy_url(self) -> str | None:
+        s = self.storage.get_settings()
+        if (
+            self.proxy_router is not None
+            and self.proxy_router.port > 0
+            and s.get("proxy_enabled")
+            and s.get("proxy_host")
+            and not self.proxy_router.is_host_bypassed("grzxk.ru")
+        ):
+            return self.proxy_router.local_proxy_url
+        return None
 
     def _fetch_google_suggestions(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         try:

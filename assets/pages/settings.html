@@ -287,6 +287,98 @@
         </div>
       </div>
     </section>
+
+    <!-- Built-in Translator & Blacklist -->
+    <section id="translatorSection" class="settings-section">
+      <h2 class="section-title">Переводчик</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Язык перевода</div>
+            <div class="setting-desc">Используется для перевода страниц и выделенного текста через ПКМ</div>
+          </div>
+          <select id="trLangSelect" class="select-input">
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+            <option value="uk">Українська</option>
+            <option value="de">Deutsch</option>
+            <option value="fr">Français</option>
+            <option value="es">Español</option>
+            <option value="zh-CN">中文</option>
+            <option value="ja">日本語</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Автоперевод страниц</div>
+            <div class="setting-desc">Автоматически переводит иностранные сайты при открытии</div>
+          </div>
+          <button type="button" id="trAutoSwitch" class="switch" role="switch" aria-checked="false"></button>
+        </div>
+
+        <div class="proxy-form-block">
+          <div class="field-group">
+            <label class="field-label" for="trBlacklist">Сайты, которые нельзя переводить</label>
+            <textarea id="trBlacklist" class="textarea-input" spellcheck="false" placeholder="github.com&#10;localhost&#10;*.dev"></textarea>
+            <div class="setting-desc">По одному домену или маске (*.example.com) на строку</div>
+          </div>
+          <div class="setting-row" style="padding: 4px 0 0; border: none;">
+            <span id="trStatusText" class="status-text">Можно также добавлять сайты через ПКМ на странице</span>
+            <button type="button" id="trSaveBtn" class="btn btn-primary">Сохранить</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sync & Chrome Import -->
+    <section id="syncSection" class="settings-section">
+      <h2 class="section-title">Синхронизация и перенос из Chrome</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Перенос закладок, кнопок и куки из Google Chrome</div>
+            <div class="setting-desc">Мастер первого запуска переносит данные Chrome и настраивает синхронизацию</div>
+          </div>
+          <button type="button" id="openWelcomeBtn" class="btn">Открыть мастер переноса</button>
+        </div>
+
+        <div class="proxy-form-block">
+          <div id="syncOutBlock">
+            <div class="proxy-auth-grid">
+              <div class="field-group">
+                <label class="field-label" for="sSyncUser">Логин</label>
+                <input id="sSyncUser" class="text-input" type="text" placeholder="pavel" autocomplete="username" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="sSyncPass">Пароль (от 4 символов)</label>
+                <input id="sSyncPass" class="text-input" type="password" placeholder="123456" autocomplete="current-password" />
+              </div>
+            </div>
+            <div class="setting-row" style="padding: 10px 0 0; border: none;">
+              <span id="sSyncStatus" class="status-text">Без подтверждений и почты — только логин и пароль</span>
+              <div class="header-actions">
+                <button type="button" id="sSyncRegBtn" class="btn">Создать</button>
+                <button type="button" id="sSyncLoginBtn" class="btn btn-primary">Войти</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="syncInBlock" hidden>
+            <div class="setting-row" style="padding: 0; border: none;">
+              <div class="setting-info">
+                <div class="setting-name" id="sSyncAccount">Аккаунт подключён</div>
+                <div class="setting-desc" id="sSyncInStatus">Синхронизирует настройки, закладки, быстрые кнопки и исключения</div>
+              </div>
+              <div class="header-actions">
+                <button type="button" id="sSyncNowBtn" class="btn">Синхронизировать</button>
+                <button type="button" id="sSyncLogoutBtn" class="btn btn-danger">Выйти</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script src="/pages/pages.js"></script>
@@ -324,6 +416,23 @@
         adblockSwitch: document.getElementById('adblockSwitch'),
         ramSummary: document.getElementById('ramSummary'),
         clearStatus: document.getElementById('clearStatus'),
+        trLangSelect: document.getElementById('trLangSelect'),
+        trAutoSwitch: document.getElementById('trAutoSwitch'),
+        trBlacklist: document.getElementById('trBlacklist'),
+        trStatusText: document.getElementById('trStatusText'),
+        trSaveBtn: document.getElementById('trSaveBtn'),
+        openWelcomeBtn: document.getElementById('openWelcomeBtn'),
+        syncOutBlock: document.getElementById('syncOutBlock'),
+        syncInBlock: document.getElementById('syncInBlock'),
+        sSyncUser: document.getElementById('sSyncUser'),
+        sSyncPass: document.getElementById('sSyncPass'),
+        sSyncStatus: document.getElementById('sSyncStatus'),
+        sSyncRegBtn: document.getElementById('sSyncRegBtn'),
+        sSyncLoginBtn: document.getElementById('sSyncLoginBtn'),
+        sSyncAccount: document.getElementById('sSyncAccount'),
+        sSyncInStatus: document.getElementById('sSyncInStatus'),
+        sSyncNowBtn: document.getElementById('sSyncNowBtn'),
+        sSyncLogoutBtn: document.getElementById('sSyncLogoutBtn'),
       };
 
       function syncUI() {
@@ -365,6 +474,19 @@
         els.startupSelect.value = settings.startup_mode || 'restore';
         els.adblockSwitch.classList.toggle('on', !!settings.adblock_enabled);
         els.adblockSwitch.setAttribute('aria-checked', String(!!settings.adblock_enabled));
+
+        els.trLangSelect.value = settings.translate_target_lang || 'ru';
+        const trAuto = !!settings.translate_auto;
+        els.trAutoSwitch.classList.toggle('on', trAuto);
+        els.trAutoSwitch.setAttribute('aria-checked', String(trAuto));
+        els.trBlacklist.value = settings.translate_blacklist || '';
+
+        const signedIn = !!(settings.sync_user && settings.sync_token);
+        els.syncOutBlock.hidden = signedIn;
+        els.syncInBlock.hidden = !signedIn;
+        if (signedIn) {
+          els.sSyncAccount.textContent = `Аккаунт: ${settings.sync_user}`;
+        }
       }
 
       async function save(patch) {
@@ -450,6 +572,62 @@
       els.startupSelect.addEventListener('change', () => save({ startup_mode: els.startupSelect.value }));
       els.adblockSwitch.addEventListener('click', () => save({ adblock_enabled: !settings.adblock_enabled }));
 
+      els.trLangSelect.addEventListener('change', () => save({ translate_target_lang: els.trLangSelect.value }));
+      els.trAutoSwitch.addEventListener('click', () => save({ translate_auto: !settings.translate_auto }));
+      els.trSaveBtn.addEventListener('click', async () => {
+        await save({ translate_blacklist: els.trBlacklist.value });
+        els.trStatusText.className = 'status-text ok';
+        els.trStatusText.textContent = 'Список исключений сохранён.';
+      });
+
+      els.openWelcomeBtn.addEventListener('click', () => LumenPage.action('open_internal', { page: 'welcome' }));
+
+      async function doSyncAuth(mode) {
+        const user = els.sSyncUser.value.trim();
+        const pass = els.sSyncPass.value;
+        if (!user || pass.length < 4) {
+          els.sSyncStatus.className = 'status-text err';
+          els.sSyncStatus.textContent = 'Введите логин и пароль (от 4 символов)';
+          return;
+        }
+        els.sSyncStatus.className = 'status-text';
+        els.sSyncStatus.textContent = mode === 'register' ? 'Создание аккаунта...' : 'Вход...';
+        const r = await fetch(`/api/sync/${mode}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user, pass }),
+        });
+        const d = await r.json();
+        if (!d.ok) {
+          els.sSyncStatus.className = 'status-text err';
+          els.sSyncStatus.textContent = d.error || 'Ошибка авторизации';
+          return;
+        }
+        settings = d.settings || settings;
+        LumenPage.applyTheme(settings.theme, settings.color_mode);
+        syncUI();
+      }
+      els.sSyncLoginBtn.addEventListener('click', () => doSyncAuth('login'));
+      els.sSyncRegBtn.addEventListener('click', () => doSyncAuth('register'));
+      els.sSyncNowBtn.addEventListener('click', async () => {
+        els.sSyncInStatus.textContent = 'Синхронизация...';
+        const r = await fetch('/api/sync/now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json();
+        if (d.ok) {
+          settings = d.settings || settings;
+          LumenPage.applyTheme(settings.theme, settings.color_mode);
+          syncUI();
+          els.sSyncInStatus.textContent = 'Данные синхронизированы.';
+        } else {
+          els.sSyncInStatus.textContent = d.error || 'Ошибка синхронизации';
+        }
+      });
+      els.sSyncLogoutBtn.addEventListener('click', async () => {
+        const r = await fetch('/api/sync/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json();
+        settings = d.settings || settings;
+        syncUI();
+      });
       async function refreshRam() {
         try {
           const r = await fetch('/api/telemetry');

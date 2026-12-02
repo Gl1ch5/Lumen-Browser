@@ -412,6 +412,18 @@
       </button>
     `;
 
+    const pxActive = !!px.enabled && !!px.configured;
+    const pxHost = px.activeHost || '';
+    const pxBypassed = pxActive && !!pxHost && !!px.activeBypassed;
+    const bypassLabel = pxBypassed ? `Route ${pxHost} via proxy` : `Bypass proxy for ${pxHost}`;
+    const bypassRow = pxHost ? `
+        <button class="menu-item" data-tool="toggle_bypass_host">
+          <span class="menu-icon">${I(pxBypassed ? 'proxy' : 'proxyBypass')}</span>
+          <span class="menu-label">${escHtml(bypassLabel)}</span>
+          <span class="menu-sub">${!pxActive ? 'Direct' : pxBypassed ? 'Bypassed' : 'Proxied'}</span>
+        </button>
+    ` : '';
+
     root.innerHTML = `
       <div class="tools-popover">
         ${toggleRow('toggle_adaptive', 'theme', 'Adaptive site tint', data.adaptive !== false)}
@@ -421,6 +433,7 @@
         ${toggleRow('toggle_sponsorblock', 'audio', 'YouTube SponsorBlock', data.sponsorblock !== false)}
         ${toggleRow('toggle_adblock', 'shield', 'Tracker blocker', !!data.adblock)}
         ${toggleRow(px.configured ? 'toggle_proxy' : 'proxy_settings', 'proxy', 'Proxy', pxOn, pxSub)}
+        ${bypassRow}
         <div class="menu-sep"></div>
         <button class="menu-item" data-tool="extract_cookies" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('cookie')}</span>
@@ -448,7 +461,7 @@
     root.querySelectorAll('[data-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
-        send({ action: 'tools_cmd', cmd: btn.dataset.tool });
+        send({ action: 'tools_cmd', cmd: btn.dataset.tool, host: pxHost });
       });
     });
     syncHeight(2);

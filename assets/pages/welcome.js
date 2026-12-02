@@ -133,10 +133,10 @@
           'Файл Cookies занят запущенным Chrome.';
         showChromeStatus(msg, '');
         els.btnCloseChromeRetry.hidden = false;
-      } else if (d.cookies_v20_skipped > 0 && d.cookies_imported === 0) {
+      } else if (d.cookies_v20_skipped > 0) {
         const msg = (parts.length ? `Перенесено (${parts.join(', ')}). ` : '') +
-          `Chrome защитил ${d.cookies_v20_skipped} куки шифрованием v20 (App-Bound). Для переноса сессий экспортируйте cookies.json / cookies.txt и выберите файл выше.`;
-        showChromeStatus(msg, parts.length ? 'ok' : '');
+          `Пропущено ${d.cookies_v20_skipped} куки с защитой Chrome v20 (App-Bound). Для переноса активных сессий (например, GitHub) экспортируйте cookies.json / cookies.txt и выберите файл выше.`;
+        showChromeStatus(msg, '');
       } else {
         showChromeStatus(
           parts.length ? `Готово! Перенесено — ${parts.join(', ')}.` : 'Новых данных не найдено.',

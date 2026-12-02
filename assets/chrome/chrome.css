@@ -596,29 +596,12 @@ html, body {
   100% { transform: translateX(220%); }
 }
 
-/* Proxy button & state dot */
-.proxy-btn.is-active {
+/* Subtle Tools button tint when proxy is active */
+.tools-btn.proxy-active {
   color: var(--accent);
 }
-.proxy-btn.is-bypassed {
+.tools-btn.proxy-bypassed {
   color: var(--success);
-}
-.proxy-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.proxy-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.proxy-btn.is-bypassed .proxy-dot {
-  background: var(--success);
 }
 
 /* Universal Menu / Download-Progress Morph Button */

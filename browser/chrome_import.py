@@ -62,36 +62,60 @@ def get_chrome_user_data_dir() -> Path:
     return Path(local_app) / "Google" / "Chrome" / "User Data"
 
 
+def _kernel32_fs() -> Any:
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.GetFileSizeEx.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_longlong)]
+    k32.GetFileSizeEx.restype = wintypes.BOOL
+    k32.ReadFile.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    k32.ReadFile.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    return k32
+
+
 def _copy_with_share(src: Path, dst: Path) -> bool:
     try:
         shutil.copy2(src, dst)
-        return True
+        return dst.is_file() and dst.stat().st_size > 0
     except PermissionError:
         pass
     except Exception:
         return False
 
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32 = _kernel32_fs()
     GENERIC_READ = 0x80000000
     FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
     OPEN_EXISTING = 3
     FILE_ATTRIBUTE_NORMAL = 0x80
-    INVALID_HANDLE = ctypes.c_void_p(-1).value
+    INVALID_HANDLE = wintypes.HANDLE(-1).value
 
     h = k32.CreateFileW(str(src), GENERIC_READ, FILE_SHARE_ALL, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
     if not h or h == INVALID_HANDLE:
         return False
     try:
-        size_low = wintypes.DWORD(0)
-        size_high = wintypes.DWORD(0)
-        k32.GetFileSize.restype = wintypes.DWORD
-        size_low = k32.GetFileSize(h, ctypes.byref(size_high))
-        total = (int(size_high.value) << 32) | int(size_low)
-        if total <= 0:
-            dst.write_bytes(b"")
-            return True
-        buf = (ctypes.c_ubyte * min(total, 64 * 1024 * 1024))()
+        sz = ctypes.c_longlong(0)
+        if not k32.GetFileSizeEx(h, ctypes.byref(sz)) or sz.value <= 0:
+            return False
+        total = int(sz.value)
+        buf = (ctypes.c_ubyte * min(total, 1024 * 1024))()
         read_bytes = wintypes.DWORD(0)
+        written = 0
         with open(dst, "wb") as out:
             remaining = total
             while remaining > 0:
@@ -102,9 +126,14 @@ def _copy_with_share(src: Path, dst: Path) -> bool:
                 if n <= 0:
                     break
                 out.write(bytes(buf[:n]))
+                written += n
                 remaining -= n
-        return dst.exists()
+        if written <= 0:
+            dst.unlink(missing_ok=True)
+            return False
+        return dst.is_file() and dst.stat().st_size > 0
     except Exception:
+        dst.unlink(missing_ok=True)
         return False
     finally:
         k32.CloseHandle(h)
@@ -113,13 +142,13 @@ def _copy_with_share(src: Path, dst: Path) -> bool:
 def _is_file_locked(path: Path) -> bool:
     if not path.is_file():
         return False
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32 = _kernel32_fs()
+    INVALID_HANDLE = wintypes.HANDLE(-1).value
     h = k32.CreateFileW(str(path), 0x80000000, 7, None, 3, 0x80, None)
-    if not h or h == ctypes.c_void_p(-1).value:
+    if not h or h == INVALID_HANDLE:
         return True
     k32.CloseHandle(h)
     return False
-
 
 def _get_chrome_master_key(user_data_dir: Path) -> bytes | None:
     ls_path = user_data_dir / "Local State"
@@ -367,7 +396,7 @@ def inspect_chrome_profiles() -> dict[str, Any]:
     return {"installed": len(profiles) > 0, "profiles": profiles}
 
 
-def _close_chrome_gracefully() -> bool:
+def _close_chrome_gracefully(profile: str = "Default") -> bool:
     try:
         subprocess.run(
             ["taskkill", "/IM", "chrome.exe"],
@@ -376,15 +405,17 @@ def _close_chrome_gracefully() -> bool:
             creationflags=0x08000000,
             timeout=3,
         )
-        for _ in range(15):
+        pdir = get_chrome_user_data_dir() / profile
+        ck = pdir / "Network" / "Cookies"
+        if not ck.is_file():
+            ck = pdir / "Cookies"
+        for _ in range(18):
             time.sleep(0.2)
-            ud = get_chrome_user_data_dir() / "Default" / "Network" / "Cookies"
-            if not _is_file_locked(ud):
+            if not _is_file_locked(ck):
                 return True
     except Exception:
         pass
     return False
-
 
 def import_from_chrome(
     storage: BrowserStorage,
@@ -446,9 +477,8 @@ def import_from_chrome(
     if import_cookies:
         ck_res = _read_chrome_cookies(ud, profile_dir)
         if ck_res.get("locked") and close_chrome_if_locked:
-            _close_chrome_gracefully()
+            _close_chrome_gracefully(profile)
             ck_res = _read_chrome_cookies(ud, profile_dir)
-        res["cookies_locked"] = bool(ck_res.get("locked"))
         res["cookies_v20_skipped"] = int(ck_res.get("v20_skipped") or 0)
         cookies = ck_res.get("cookies") or []
         res["cookies"] = cookies
@@ -534,6 +564,7 @@ def inject_cookies_into_webview(core: Any, cookies: list[dict[str, Any]]) -> int
         return 0
 
     applied = 0
+    now_ts = time.time()
     epoch = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
     for c in cookies:
         try:
@@ -543,11 +574,21 @@ def inject_cookies_into_webview(core: Any, cookies: list[dict[str, Any]]) -> int
             cpath = str(c.get("path") or "/")
             if not name or not dom:
                 continue
-            wv_cookie = cm.CreateCookie(name, val, dom, cpath)
-            wv_cookie.IsSecure = bool(c.get("secure", False))
-            wv_cookie.IsHttpOnly = bool(c.get("httpOnly", False))
             exp = int(c.get("expires") or 0)
-            if exp > 0:
+            if 0 < exp < now_ts:
+                continue
+            if name.startswith("__Host-"):
+                dom = dom.lstrip(".")
+                cpath = "/"
+                is_sec = True
+            elif name.startswith("__Secure-"):
+                is_sec = True
+            else:
+                is_sec = bool(c.get("secure", False))
+            wv_cookie = cm.CreateCookie(name, val, dom, cpath)
+            wv_cookie.IsSecure = is_sec
+            wv_cookie.IsHttpOnly = bool(c.get("httpOnly", False))
+            if 0 < exp < 253402300799:
                 try:
                     wv_cookie.Expires = epoch.AddSeconds(float(exp))
                 except Exception:

@@ -11,11 +11,14 @@ from typing import Callable
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 
+WM_MOUSEACTIVATE = 0x0021
 WM_GETMINMAXINFO = 0x0024
+WM_WINDOWPOSCHANGING = 0x0046
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
 WM_NCACTIVATE = 0x0086
 WM_NCLBUTTONDOWN = 0x00A1
+MA_NOACTIVATE = 3
 HTCAPTION = 2
 HTLEFT = 10
 HTRIGHT = 11
@@ -26,7 +29,6 @@ HTBOTTOM = 15
 HTBOTTOMLEFT = 16
 HTBOTTOMRIGHT = 17
 HTCLIENT = 1
-
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWCP_DEFAULT = 0
@@ -105,6 +107,17 @@ class MONITORINFO(ctypes.Structure):
         ("dwFlags", wintypes.DWORD),
     ]
 
+
+class WINDOWPOS(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("hwndInsertAfter", wintypes.HWND),
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("cx", ctypes.c_int),
+        ("cy", ctypes.c_int),
+        ("flags", wintypes.UINT),
+    ]
 
 def enable_dpi_awareness() -> None:
     """Enable Per-Monitor V2 DPI awareness before WinForms initializes."""
@@ -219,17 +232,18 @@ def install_frameless_wndproc(
 
         if msg == WM_NCHITTEST:
             res = user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
-            if not fs and not user32.IsZoomed(wintypes.HWND(h)) and res in (HTCLIENT, 0, -1):
-                sx = ctypes.c_short(lparam & 0xFFFF).value
-                sy = ctypes.c_short((lparam >> 16) & 0xFFFF).value
-                try:
-                    scale = float(get_scale_fn())
-                except Exception:
-                    scale = 1.0
-                border = max(5, int(round(6 * scale)))
-                ht = hit_test_window_rect(h, sx, sy, border=border)
-                if ht != HTCLIENT:
-                    return ht
+            if not fs and res in (HTCLIENT, 0, -1):
+                if not user32.IsZoomed(wintypes.HWND(h)):
+                    sx = ctypes.c_short(lparam & 0xFFFF).value
+                    sy = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                    try:
+                        scale = float(get_scale_fn())
+                    except Exception:
+                        scale = 1.0
+                    border = max(5, int(round(6 * scale)))
+                    ht = hit_test_window_rect(h, sx, sy, border=border)
+                    if ht != HTCLIENT:
+                        return ht
                 if res != HTCLIENT:
                     return HTCLIENT
             return res
@@ -241,6 +255,44 @@ def install_frameless_wndproc(
     prev_holder[0] = prev
     _SUBCLASS_REFS[hwnd] = (cb, prev)
 
+
+def install_popup_wndproc(hwnd: int, is_noactivate_fn: Callable[[], bool]) -> None:
+    """Subclass owned popup form so non-modal popups (omnibox) never steal activation."""
+    if not hwnd or hwnd in _SUBCLASS_REFS:
+        return
+
+    set_ptr = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+    set_ptr.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+    set_ptr.restype = ctypes.c_ssize_t
+    user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, WPARAM, LPARAM]
+    user32.CallWindowProcW.restype = LRESULT
+
+    prev_holder: list[int] = [0]
+
+    def _popup_wndproc(h: int, msg: int, wparam: int, lparam: int) -> int:
+        noact = False
+        try:
+            noact = bool(is_noactivate_fn())
+        except Exception:
+            pass
+
+        if noact and msg == WM_WINDOWPOSCHANGING and lparam:
+            try:
+                wp = ctypes.cast(ctypes.c_void_p(lparam), ctypes.POINTER(WINDOWPOS)).contents
+                wp.flags |= SWP_NOACTIVATE
+            except Exception:
+                pass
+        elif noact and msg == WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE
+        elif msg == WM_NCACTIVATE:
+            return 1
+
+        return user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
+
+    cb = WNDPROC_TYPE(_popup_wndproc)
+    prev = int(set_ptr(wintypes.HWND(hwnd), GWLP_WNDPROC, ctypes.cast(cb, ctypes.c_void_p)))
+    prev_holder[0] = prev
+    _SUBCLASS_REFS[hwnd] = (cb, prev)
 
 def set_window_noactivate(hwnd: int, noactivate: bool) -> None:
     """Toggle WS_EX_NOACTIVATE so non-modal popups (like omnibox dropdown) do not steal focus."""

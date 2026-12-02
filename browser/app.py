@@ -62,6 +62,7 @@ from .win32_window import (
     begin_native_drag,
     enable_resizable_frameless_style,
     install_frameless_wndproc,
+    install_popup_wndproc,
     is_foreground_in_hwnds,
     open_file_native,
     restore_foreground_hwnd,
@@ -164,6 +165,7 @@ class BrowserApp:
         self._closing: bool = False
         self._pending_import_cookies: list[dict[str, Any]] = []
         self._sync_timer: Any = None
+        self._last_dwm_dark: bool | None = None
         # Build main WinForms shell
         self.form = MainBrowserForm(self)
         self._restore_window_bounds()
@@ -274,10 +276,12 @@ class BrowserApp:
         except Exception:
             pass
         try:
-            if self.form.IsHandleCreated:
-                apply_dwm_styling(int(self.form.Handle.ToInt64()), dark=dark, rounded=True)
-            if self.overlay_form.IsHandleCreated:
-                apply_dwm_styling(int(self.overlay_form.Handle.ToInt64()), dark=dark, rounded=True, small_radius=True)
+            if self._last_dwm_dark is not dark:
+                self._last_dwm_dark = dark
+                if self.form.IsHandleCreated:
+                    apply_dwm_styling(int(self.form.Handle.ToInt64()), dark=dark, rounded=True)
+                if self.overlay_form.IsHandleCreated:
+                    apply_dwm_styling(int(self.overlay_form.Handle.ToInt64()), dark=dark, rounded=True, small_radius=True)
         except Exception:
             pass
         self.emit_state()
@@ -411,8 +415,10 @@ class BrowserApp:
         # Pre-warm overlay form offscreen once so popups open instantaneously
         try:
             self.overlay_form.CreateControl()
+            ov_hwnd = int(self.overlay_form.Handle.ToInt64())
+            install_popup_wndproc(ov_hwnd, is_noactivate_fn=lambda: self._overlay_mode == "omnibox")
             dark = self.settings.get("color_mode", "dark") == "dark"
-            apply_dwm_styling(int(self.overlay_form.Handle.ToInt64()), dark=dark, rounded=True, small_radius=True)
+            apply_dwm_styling(ov_hwnd, dark=dark, rounded=True, small_radius=True)
             o_opts = self.webview_env.CreateCoreWebView2ControllerOptions()
             o_opts.DefaultBackgroundColor = bg
             self.overlay_webview.EnsureCoreWebView2Async(self.webview_env, o_opts)
@@ -576,7 +582,7 @@ class BrowserApp:
     def get_proxy_state(self) -> dict[str, Any]:
         t = self.active_tab
         active_host = ""
-        if t and not t.is_internal():
+        if t and not t.is_internal() and t.url.startswith(("http://", "https://")):
             active_host = extract_host(t.url)
         active_bypassed = self.proxy_router.is_host_bypassed(active_host) if active_host else False
         host_val = str(self.settings.get("proxy_host", "") or "").strip()
@@ -655,6 +661,12 @@ class BrowserApp:
             target.ensure_created(visible=True, newwin_args=newwin_args, newwin_deferral=newwin_deferral)
         else:
             target.show()
+            try:
+                fh = int(self.form.Handle.ToInt64()) if self.form.IsHandleCreated else 0
+                if fh and is_foreground_in_hwnds(fh):
+                    target.webview.Focus()
+            except Exception:
+                pass
         self.apply_active_site_theme()
         if self.settings.get("adaptive_theme", True) and not target.is_internal() and target.site_theme is None:
             target.sample_site_theme(schedule_spa_retry=False)
@@ -983,13 +995,14 @@ class BrowserApp:
         elif mode == "downloads":
             payload["data"] = {"items": self.storage.get_downloads(20)}
 
-        self._post_to_overlay(payload)
-
+        self._overlay_mode = mode
         try:
             if self.overlay_form.IsHandleCreated:
                 set_window_noactivate(int(self.overlay_form.Handle.ToInt64()), mode == "omnibox")
         except Exception:
             pass
+        self._post_to_overlay(payload)
+
         if not self.overlay_form.Visible:
             self.overlay_form.Show(self.form)
         if mode in ("find", "menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
@@ -1332,6 +1345,9 @@ class BrowserApp:
                     self.active_tab.core.ExecuteScriptAsync(PIP_TOGGLE_JS)
                 except Exception:
                     pass
+        elif cmd == "toggle_bypass_host":
+            self._execute_proxy_cmd("toggle_bypass_host", msg)
+            self._execute_tools_cmd("_refresh", {})
         elif cmd == "free_memory":
             self.free_memory_now()
             self._execute_tools_cmd("_refresh", {})

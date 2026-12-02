@@ -19,8 +19,6 @@
     urlInput: document.getElementById('urlInput'),
     btnZoom: document.getElementById('btnZoom'),
     btnBookmark: document.getElementById('btnBookmark'),
-    btnProxy: document.getElementById('btnProxy'),
-    proxyDot: document.getElementById('proxyDot'),
     btnTools: document.getElementById('btnTools'),
     btnMenu: document.getElementById('btnMenu'),
     menuIcon: document.getElementById('menuIcon'),
@@ -388,10 +386,6 @@
     e.stopPropagation();
     send({ action: 'zoom_reset' });
   });
-  els.btnProxy.addEventListener('click', () => {
-    const r = els.btnProxy.getBoundingClientRect();
-    send({ action: 'open_proxy', anchor: { x: Math.round(r.left), w: Math.round(r.width) } });
-  });
   els.btnTools.addEventListener('click', () => {
     const r = els.btnTools.getBoundingClientRect();
     send({ action: 'open_tools', anchor: { x: Math.round(r.left), w: Math.round(r.width) } });
@@ -496,19 +490,13 @@
     const px = state.proxy || {};
     const pxActive = !!px.enabled && !!px.configured;
     const pxBypassed = pxActive && !!px.activeHost && !!px.activeBypassed;
-    els.btnProxy.classList.toggle('is-active', pxActive && !pxBypassed);
-    els.btnProxy.classList.toggle('is-bypassed', pxBypassed);
-    els.proxyDot.hidden = !pxActive;
-    els.btnProxy.querySelector('.proxy-icon').innerHTML = I(pxBypassed ? 'proxyBypass' : 'proxy', t);
-    if (!px.configured) {
-      els.btnProxy.title = 'Proxy (Not configured)';
-    } else if (!pxActive) {
-      els.btnProxy.title = `Proxy: Off (${String(px.type || 'socks5').toUpperCase()} ${px.host}:${px.port})`;
-    } else if (pxBypassed) {
-      els.btnProxy.title = `Proxy: Bypassed for ${px.activeHost}`;
-    } else {
-      els.btnProxy.title = `Proxy: Active (${String(px.type || 'socks5').toUpperCase()} ${px.host}:${px.port})`;
-    }
+    els.btnTools.classList.toggle('proxy-active', pxActive && !pxBypassed);
+    els.btnTools.classList.toggle('proxy-bypassed', pxBypassed);
+    els.btnTools.title = !pxActive
+      ? 'Tools & Extensions'
+      : pxBypassed
+        ? `Tools & Extensions · Proxy bypassed for ${px.activeHost}`
+        : `Tools & Extensions · Proxy active (${String(px.type || 'socks5').toUpperCase()})`;
 
     const dl = state.downloadState || {};
     const dlCount = dl.activeCount || 0;

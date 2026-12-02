@@ -1,0 +1,371 @@
+/* Lumen Browser - Triple Design System: Windows 11 Fluent UI (Default), macOS, One UI (Light & Dark) */
+
+@font-face {
+  font-family: 'LumenMac';
+  src: url('/fonts/inter-cyrillic-400_700.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'LumenMac';
+  src: url('/fonts/inter-latin-400_700.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'LumenOneUI';
+  src: url('/fonts/oneui-cyrillic-400_700.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'LumenOneUI';
+  src: url('/fonts/oneui-latin-400_700.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font-family: 'LumenMac', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --letter-spacing: -0.005em;
+  --bar-height: 34px;
+  --radius-tab: 6px;
+  --radius-pill: 6px;
+  --radius-card: 8px;
+  --radius-btn: 5px;
+  --radius-input: 5px;
+}
+
+/* ============ Windows 11 Fluent UI DARK (Default) ============ */
+:root[data-theme="fluent"][data-mode="dark"],
+:root:not([data-theme]) {
+  --font-family: 'LumenMac', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --letter-spacing: -0.005em;
+  --bar-height: 34px;
+  --radius-tab: 6px;
+  --radius-pill: 6px;
+  --radius-card: 8px;
+  --radius-btn: 5px;
+  --radius-input: 5px;
+
+  --bg-chrome: #1f1f1f;
+  --bg-page: #191919;
+  --bg-surface: #262626;
+  --bg-surface-hover: #303030;
+  --bg-tab-active: #2b2b2b;
+  --bg-tab-hover: rgba(255, 255, 255, 0.06);
+  --bg-pill: #282828;
+  --bg-pill-focus: #1c1c1c;
+  --bg-overlay: #292929;
+  --bg-danger-soft: rgba(196, 43, 28, 0.22);
+
+  --border-hairline: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.11);
+
+  --text-primary: #ffffff;
+  --text-secondary: #cfcfcf;
+  --text-muted: #8a8a8a;
+
+  --accent: #60cdff;
+  --accent-soft: rgba(96, 205, 255, 0.14);
+  --accent-text: #000000;
+  --danger: #ff99a4;
+  --success: #6ccb5f;
+  --private: #c299ff;
+
+  --sb-size: 9px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: rgba(255, 255, 255, 0.025);
+  --sb-thumb: rgba(255, 255, 255, 0.24);
+  --sb-thumb-hover: rgba(255, 255, 255, 0.42);
+  --sb-thumb-active: #60cdff;
+}
+
+/* ============ Windows 11 Fluent UI LIGHT ============ */
+:root[data-theme="fluent"][data-mode="light"] {
+  --font-family: 'LumenMac', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --letter-spacing: -0.005em;
+  --bar-height: 34px;
+  --radius-tab: 6px;
+  --radius-pill: 6px;
+  --radius-card: 8px;
+  --radius-btn: 5px;
+  --radius-input: 5px;
+
+  --bg-chrome: #f3f3f3;
+  --bg-page: #f9f9f9;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f0f0f0;
+  --bg-tab-active: #ffffff;
+  --bg-tab-hover: rgba(0, 0, 0, 0.045);
+  --bg-pill: #fbfbfb;
+  --bg-pill-focus: #ffffff;
+  --bg-overlay: #fcfcfc;
+  --bg-danger-soft: rgba(196, 43, 28, 0.1);
+
+  --border-hairline: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.105);
+
+  --text-primary: #1a1a1a;
+  --text-secondary: #5c5c5c;
+  --text-muted: #868686;
+
+  --accent: #0067c0;
+  --accent-soft: rgba(0, 103, 192, 0.1);
+  --accent-text: #ffffff;
+  --danger: #c42b1c;
+  --success: #0f7b0f;
+  --private: #744da9;
+
+  --sb-size: 9px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: rgba(0, 0, 0, 0.03);
+  --sb-thumb: rgba(0, 0, 0, 0.24);
+  --sb-thumb-hover: rgba(0, 0, 0, 0.42);
+  --sb-thumb-active: #0067c0;
+}
+
+/* ============ macOS DARK ============ */
+:root[data-theme="macos"][data-mode="dark"] {
+  --font-family: 'LumenMac', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --letter-spacing: -0.012em;
+  --bar-height: 34px;
+  --radius-tab: 7px;
+  --radius-pill: 999px;
+  --radius-card: 12px;
+  --radius-btn: 7px;
+  --radius-input: 10px;
+
+  --bg-chrome: #1c1c1e;
+  --bg-page: #161618;
+  --bg-surface: #232326;
+  --bg-surface-hover: #2c2c30;
+  --bg-tab-active: #2e2e32;
+  --bg-tab-hover: rgba(255, 255, 255, 0.06);
+  --bg-pill: #262629;
+  --bg-pill-focus: #1f1f22;
+  --bg-overlay: #202023;
+  --bg-danger-soft: rgba(255, 69, 58, 0.14);
+
+  --border-hairline: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.11);
+
+  --text-primary: #f2f2f7;
+  --text-secondary: #a1a1a8;
+  --text-muted: #6e6e76;
+
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.16);
+  --accent-text: #ffffff;
+  --danger: #ff453a;
+  --success: #30d158;
+  --private: #bf5af2;
+
+  --sb-size: 8px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: transparent;
+  --sb-thumb: rgba(255, 255, 255, 0.2);
+  --sb-thumb-hover: rgba(255, 255, 255, 0.38);
+  --sb-thumb-active: rgba(255, 255, 255, 0.55);
+}
+
+/* ============ macOS LIGHT ============ */
+:root[data-theme="macos"][data-mode="light"] {
+  --font-family: 'LumenMac', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --letter-spacing: -0.012em;
+  --bar-height: 34px;
+  --radius-tab: 7px;
+  --radius-pill: 999px;
+  --radius-card: 12px;
+  --radius-btn: 7px;
+  --radius-input: 10px;
+
+  --bg-chrome: #ececef;
+  --bg-page: #ffffff;
+  --bg-surface: #f5f5f7;
+  --bg-surface-hover: #ebebef;
+  --bg-tab-active: #ffffff;
+  --bg-tab-hover: rgba(0, 0, 0, 0.05);
+  --bg-pill: #e1e1e6;
+  --bg-pill-focus: #ffffff;
+  --bg-overlay: #f8f8fa;
+  --bg-danger-soft: rgba(255, 59, 48, 0.1);
+
+  --border-hairline: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.105);
+
+  --text-primary: #1c1c1e;
+  --text-secondary: #585860;
+  --text-muted: #8a8a93;
+
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-text: #ffffff;
+  --danger: #ff3b30;
+  --success: #248a3d;
+  --private: #8944ab;
+
+  --sb-size: 8px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: transparent;
+  --sb-thumb: rgba(0, 0, 0, 0.2);
+  --sb-thumb-hover: rgba(0, 0, 0, 0.38);
+  --sb-thumb-active: rgba(0, 0, 0, 0.55);
+}
+
+/* ============ One UI DARK ============ */
+:root[data-theme="oneui"][data-mode="dark"] {
+  --font-family: 'LumenOneUI', 'Segoe UI', sans-serif;
+  --letter-spacing: 0;
+  --bar-height: 36px;
+  --radius-tab: 18px;
+  --radius-pill: 18px;
+  --radius-card: 22px;
+  --radius-btn: 16px;
+  --radius-input: 20px;
+
+  --bg-chrome: #0b0b0d;
+  --bg-page: #0e0e10;
+  --bg-surface: #1b1b1f;
+  --bg-surface-hover: #25252b;
+  --bg-tab-active: #232329;
+  --bg-tab-hover: rgba(255, 255, 255, 0.07);
+  --bg-pill: #1b1b20;
+  --bg-pill-focus: #16161b;
+  --bg-overlay: #18181c;
+  --bg-danger-soft: rgba(244, 88, 88, 0.15);
+
+  --border-hairline: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --text-primary: #fafafa;
+  --text-secondary: #a7a7b1;
+  --text-muted: #6e6e78;
+
+  --accent: #3e82f7;
+  --accent-soft: rgba(62, 130, 247, 0.18);
+  --accent-text: #ffffff;
+  --danger: #f45858;
+  --success: #34c77b;
+  --private: #a57cff;
+
+  --sb-size: 10px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: rgba(255, 255, 255, 0.04);
+  --sb-thumb: rgba(62, 130, 247, 0.38);
+  --sb-thumb-hover: rgba(62, 130, 247, 0.65);
+  --sb-thumb-active: #3e82f7;
+}
+
+/* ============ One UI LIGHT ============ */
+:root[data-theme="oneui"][data-mode="light"] {
+  --font-family: 'LumenOneUI', 'Segoe UI', sans-serif;
+  --letter-spacing: 0;
+  --bar-height: 36px;
+  --radius-tab: 18px;
+  --radius-pill: 18px;
+  --radius-card: 22px;
+  --radius-btn: 16px;
+  --radius-input: 20px;
+
+  --bg-chrome: #f4f4f6;
+  --bg-page: #fcfcfe;
+  --bg-surface: #f1f1f4;
+  --bg-surface-hover: #e7e7ec;
+  --bg-tab-active: #ffffff;
+  --bg-tab-hover: rgba(0, 0, 0, 0.05);
+  --bg-pill: #e8e8ee;
+  --bg-pill-focus: #ffffff;
+  --bg-overlay: #ffffff;
+  --bg-danger-soft: rgba(217, 48, 37, 0.1);
+
+  --border-hairline: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.105);
+
+  --text-primary: #141418;
+  --text-secondary: #5a5a66;
+  --text-muted: #8b8b98;
+
+  --accent: #1259c3;
+  --accent-soft: rgba(18, 89, 195, 0.12);
+  --accent-text: #ffffff;
+  --danger: #d93025;
+  --success: #188038;
+  --private: #7c4dff;
+
+  --sb-size: 10px;
+  --sb-pad: 2px;
+  --sb-radius: 999px;
+  --sb-track: rgba(0, 0, 0, 0.045);
+  --sb-thumb: rgba(18, 89, 195, 0.32);
+  --sb-thumb-hover: rgba(18, 89, 195, 0.58);
+  --sb-thumb-active: #1259c3;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  font-family: var(--font-family);
+  letter-spacing: var(--letter-spacing);
+  color: var(--text-primary);
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: var(--sb-size, 9px);
+  height: var(--sb-size, 9px);
+}
+::-webkit-scrollbar-track {
+  background: var(--sb-track, transparent);
+  border-radius: var(--sb-radius, 999px);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb, var(--border-strong));
+  border-radius: var(--sb-radius, 999px);
+  border: var(--sb-pad, 2px) solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover, var(--text-muted));
+  border: var(--sb-pad, 2px) solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:active {
+  background: var(--sb-thumb-active, var(--accent));
+  border: var(--sb-pad, 2px) solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>History</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-header">
+      <h1 class="page-title">History</h1>
+      <div class="header-actions">
+        <input id="searchInput" class="search-input" type="search" placeholder="Search history" style="width: 240px;" />
+        <button id="clearBtn" class="btn btn-danger">Clear history</button>
+      </div>
+    </header>
+    <div id="content"></div>
+  </div>
+
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      await LumenPage.initTheme();
+      const content = document.getElementById('content');
+      const searchInput = document.getElementById('searchInput');
+
+      function dayLabel(ts) {
+        const d = new Date(ts * 1000);
+        const now = new Date();
+        const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+        if (sameDay(d, now)) return 'Today';
+        const yest = new Date(now);
+        yest.setDate(now.getDate() - 1);
+        if (sameDay(d, yest)) return 'Yesterday';
+        return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      }
+
+      function timeLabel(ts) {
+        return new Date(ts * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      }
+
+      async function load(q = '') {
+        const r = await fetch(`/api/history?q=${encodeURIComponent(q)}&limit=300`);
+        const data = await r.json();
+        const items = data.items || [];
+        if (!items.length) {
+          content.innerHTML = '<div class="card"><div class="empty-state">No browsing history yet.</div></div>';
+          return;
+        }
+        const groups = new Map();
+        items.forEach((it) => {
+          const label = dayLabel(it.last_visited);
+          if (!groups.has(label)) groups.set(label, []);
+          groups.get(label).push(it);
+        });
+
+        let html = '';
+        for (const [label, rows] of groups.entries()) {
+          html += `<div class="date-heading">${LumenPage.esc(label)}</div><div class="card list-group">`;
+          rows.forEach((it) => {
+            const fav = LumenPage.faviconFor(it.url, it.favicon);
+            html += `
+              <div class="list-row">
+                <img class="row-favicon" src="${LumenPage.esc(fav)}" alt="" onerror="this.style.visibility='hidden'" />
+                <div class="row-main" data-open="${LumenPage.esc(it.url)}">
+                  <div class="row-title">${LumenPage.esc(it.title || it.url)}</div>
+                  <div class="row-url">${LumenPage.esc(it.url)}</div>
+                </div>
+                <span class="row-meta">${timeLabel(it.last_visited)}</span>
+                <button class="btn btn-sm" data-del="${it.id}">Remove</button>
+              </div>
+            `;
+          });
+          html += '</div>';
+        }
+        content.innerHTML = html;
+
+        content.querySelectorAll('[data-open]').forEach((el) => {
+          el.addEventListener('click', () => LumenPage.action('navigate', { url: el.dataset.open }));
+        });
+        content.querySelectorAll('[data-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await fetch(`/api/history/${btn.dataset.del}`, { method: 'DELETE' });
+            load(searchInput.value.trim());
+          });
+        });
+      }
+
+      let timer = null;
+      searchInput.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => load(searchInput.value.trim()), 120);
+      });
+
+      document.getElementById('clearBtn').addEventListener('click', async () => {
+        await fetch('/api/history/clear', { method: 'POST' });
+        load('');
+      });
+
+      load();
+    })();
+  </script>
+</body>
+</html>

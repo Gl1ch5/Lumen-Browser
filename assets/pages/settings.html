@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Settings</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-header">
+      <h1 class="page-title">Settings</h1>
+    </header>
+
+    <!-- Design Theme -->
+    <section class="settings-section">
+      <h2 class="section-title">Appearance</h2>
+      <div class="card">
+        <div class="theme-picker">
+          <button id="themeFluent" class="theme-option" type="button">
+            <div class="theme-preview-bar fluent-bar">
+              <div class="preview-tab"></div>
+              <div class="preview-pill"></div>
+              <div class="preview-win-btns">&#x2500; &#x25A1; &#x2715;</div>
+            </div>
+            <div class="theme-option-title">Fluent UI</div>
+            <div class="theme-option-meta">Windows 11 Mica, 34px bar, Segoe UI, Fluent icons</div>
+          </button>
+
+          <button id="themeMac" class="theme-option" type="button">
+            <div class="theme-preview-bar">
+              <div class="preview-dots">
+                <span style="background:#ff5f57"></span>
+                <span style="background:#febc2e"></span>
+                <span style="background:#28c840"></span>
+              </div>
+              <div class="preview-tab"></div>
+              <div class="preview-pill"></div>
+            </div>
+            <div class="theme-option-title">macOS</div>
+            <div class="theme-option-meta">Inter font, 34px bar, thin 1.5px SVG icons</div>
+          </button>
+
+          <button id="themeOneUI" class="theme-option" type="button">
+            <div class="theme-preview-bar oneui-bar">
+              <div class="preview-tab"></div>
+              <div class="preview-tab" style="width:24px;opacity:0.5"></div>
+              <div class="preview-pill"></div>
+            </div>
+            <div class="theme-option-title">One UI</div>
+            <div class="theme-option-meta">Nunito Sans, 36px pill bar, 2px rounded icons</div>
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Color mode</div>
+            <div class="setting-desc">Applies to browser chrome, internal pages, and websites</div>
+          </div>
+          <div class="segment">
+            <button type="button" id="modeDark">Dark</button>
+            <button type="button" id="modeLight">Light</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Adaptive site tint</div>
+            <div class="setting-desc">Blends top bar and accent colors into the active website with automatic contrast check</div>
+          </div>
+          <button type="button" id="adaptiveSwitch" class="switch" role="switch" aria-checked="true"></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Auto-dark for light websites</div>
+            <div class="setting-desc">Automatically darkens predominantly white websites like Gmail while preserving images</div>
+          </div>
+          <button type="button" id="autoDarkSwitch" class="switch" role="switch" aria-checked="true"></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Use website font</div>
+            <div class="setting-desc">Adapts browser bar and menus to the active website font</div>
+          </div>
+          <button type="button" id="adaptiveFontSwitch" class="switch" role="switch" aria-checked="false"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Built-in Proxy & Blacklist Bypass -->
+    <section id="proxySection" class="settings-section">
+      <h2 class="section-title">Proxy and Bypass</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Enable built-in proxy</div>
+            <div class="setting-desc">Routes browser traffic via your HTTP or SOCKS proxy without browser restart</div>
+          </div>
+          <button type="button" id="proxySwitch" class="switch" role="switch" aria-checked="false"></button>
+        </div>
+
+        <div class="proxy-form-block">
+          <div class="proxy-grid">
+            <div class="field-group">
+              <label class="field-label" for="proxyType">Protocol</label>
+              <select id="proxyType" class="select-input">
+                <option value="socks5">SOCKS5</option>
+                <option value="socks4">SOCKS4 / 4a</option>
+                <option value="http">HTTP</option>
+                <option value="https">HTTPS</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="proxyHost">Server host or IP</label>
+              <input id="proxyHost" class="text-input" type="text" placeholder="127.0.0.1" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="proxyPort">Port</label>
+              <input id="proxyPort" class="text-input" type="number" min="1" max="65535" placeholder="1080" />
+            </div>
+          </div>
+
+          <div class="proxy-auth-grid">
+            <div class="field-group">
+              <label class="field-label" for="proxyUser">Username (optional)</label>
+              <input id="proxyUser" class="text-input" type="text" placeholder="Username" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="proxyPass">Password (optional)</label>
+              <input id="proxyPass" class="text-input" type="password" placeholder="Password" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Bypass local and LAN addresses</div>
+            <div class="setting-desc">Always connect directly to localhost, .local, 192.168.*, 10.*, and private IPs</div>
+          </div>
+          <button type="button" id="bypassLocalSwitch" class="switch" role="switch" aria-checked="true"></button>
+        </div>
+
+        <div class="proxy-form-block">
+          <div class="field-group">
+            <label class="field-label" for="proxyBlacklist">Proxy blacklist (direct bypass)</label>
+            <textarea id="proxyBlacklist" class="textarea-input" spellcheck="false" placeholder="vk.com&#10;*.ru&#10;192.168.0.0/16&#10;ya.ru"></textarea>
+            <div class="setting-desc">One domain, wildcard (*.example.com), or CIDR per line. Matching sites always bypass the proxy directly.</div>
+          </div>
+          <div class="setting-row" style="padding: 4px 0 0; border: none;">
+            <span id="proxyStatusText" class="status-text">Changes apply immediately to all new connections</span>
+            <div class="header-actions">
+              <button type="button" id="proxyTestBtn" class="btn">Test proxy</button>
+              <button type="button" id="proxySaveBtn" class="btn btn-primary">Apply</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Memory Saver -->
+    <section class="settings-section">
+      <h2 class="section-title">Memory Saver</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Current memory usage</div>
+            <div class="setting-desc" id="ramSummary">Measuring...</div>
+          </div>
+          <button type="button" id="freeNowBtn" class="btn">Sleep idle tabs now</button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Sleep inactive tabs</div>
+            <div class="setting-desc">Suspends background Chromium renderers while preserving page state</div>
+          </div>
+          <select id="sleepSelect" class="select-input">
+            <option value="1">After 1 minute</option>
+            <option value="3">After 3 minutes</option>
+            <option value="5">After 5 minutes</option>
+            <option value="15">After 15 minutes</option>
+            <option value="0">Off</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Deep unload idle tabs</div>
+            <div class="setting-desc">Disposes background WebView2 controls completely for 0 MB renderer RAM</div>
+          </div>
+          <select id="discardSelect" class="select-input">
+            <option value="5">After 5 minutes</option>
+            <option value="15">After 15 minutes</option>
+            <option value="30">After 30 minutes</option>
+            <option value="0">Off</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Maximum awake tabs</div>
+            <div class="setting-desc">Oldest background tabs sleep automatically above this count</div>
+          </div>
+          <select id="maxLiveSelect" class="select-input">
+            <option value="4">4 tabs</option>
+            <option value="6">6 tabs</option>
+            <option value="8">8 tabs</option>
+            <option value="12">12 tabs</option>
+            <option value="0">Unlimited</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Search & Startup -->
+    <section class="settings-section">
+      <h2 class="section-title">Search and Startup</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Search engine</div>
+            <div class="setting-desc">Used for address bar and start page queries</div>
+          </div>
+          <select id="searchSelect" class="select-input">
+            <option value="google">Google</option>
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="yandex">Yandex</option>
+            <option value="bing">Bing</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">New tab screen</div>
+            <div class="setting-desc">Lightweight local Google Home or full google.com webpage</div>
+          </div>
+          <select id="homeSelect" class="select-input">
+            <option value="newtab">Google Home (Instant, 0 MB)</option>
+            <option value="google_web">google.com directly</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">On startup</div>
+            <div class="setting-desc">Restored background tabs stay unloaded until clicked</div>
+          </div>
+          <select id="startupSelect" class="select-input">
+            <option value="restore">Continue where you left off</option>
+            <option value="newtab">Open new tab</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy & Data -->
+    <section class="settings-section">
+      <h2 class="section-title">Privacy and Data</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Built-in tracker blocker</div>
+            <div class="setting-desc">Blocks common ad and analytics domains with zero extra memory</div>
+          </div>
+          <button type="button" id="adblockSwitch" class="switch" role="switch" aria-checked="false"></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">YouTube SponsorBlock</div>
+            <div class="setting-desc">Automatically skips sponsor segments, intros, and promos on YouTube</div>
+          </div>
+          <button type="button" id="sponsorblockSwitch" class="switch" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Clear browsing data</div>
+            <div class="setting-desc" id="clearStatus">Clear cached files, history, or site cookies</div>
+          </div>
+          <div class="header-actions">
+            <button type="button" id="clearCacheBtn" class="btn">Clear cache &amp; history</button>
+            <button type="button" id="clearAllBtn" class="btn btn-danger">Clear all + cookies</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      let settings = await LumenPage.initTheme();
+
+      const els = {
+        themeFluent: document.getElementById('themeFluent'),
+        themeMac: document.getElementById('themeMac'),
+        themeOneUI: document.getElementById('themeOneUI'),
+        modeDark: document.getElementById('modeDark'),
+        modeLight: document.getElementById('modeLight'),
+        adaptiveSwitch: document.getElementById('adaptiveSwitch'),
+        autoDarkSwitch: document.getElementById('autoDarkSwitch'),
+        adaptiveFontSwitch: document.getElementById('adaptiveFontSwitch'),
+        sponsorblockSwitch: document.getElementById('sponsorblockSwitch'),
+        proxySwitch: document.getElementById('proxySwitch'),
+        proxyType: document.getElementById('proxyType'),
+        proxyHost: document.getElementById('proxyHost'),
+        proxyPort: document.getElementById('proxyPort'),
+        proxyUser: document.getElementById('proxyUser'),
+        proxyPass: document.getElementById('proxyPass'),
+        bypassLocalSwitch: document.getElementById('bypassLocalSwitch'),
+        proxyBlacklist: document.getElementById('proxyBlacklist'),
+        proxyStatusText: document.getElementById('proxyStatusText'),
+        proxyTestBtn: document.getElementById('proxyTestBtn'),
+        proxySaveBtn: document.getElementById('proxySaveBtn'),
+        sleepSelect: document.getElementById('sleepSelect'),
+        discardSelect: document.getElementById('discardSelect'),
+        maxLiveSelect: document.getElementById('maxLiveSelect'),
+        searchSelect: document.getElementById('searchSelect'),
+        homeSelect: document.getElementById('homeSelect'),
+        startupSelect: document.getElementById('startupSelect'),
+        adblockSwitch: document.getElementById('adblockSwitch'),
+        ramSummary: document.getElementById('ramSummary'),
+        clearStatus: document.getElementById('clearStatus'),
+      };
+
+      function syncUI() {
+        const curTheme = settings.theme || 'fluent';
+        els.themeFluent.classList.toggle('active', curTheme === 'fluent');
+        els.themeMac.classList.toggle('active', curTheme === 'macos');
+        els.themeOneUI.classList.toggle('active', curTheme === 'oneui');
+        els.modeDark.classList.toggle('active', settings.color_mode === 'dark');
+        els.modeLight.classList.toggle('active', settings.color_mode === 'light');
+        const adaptiveOn = settings.adaptive_theme !== false;
+        els.adaptiveSwitch.classList.toggle('on', adaptiveOn);
+        els.adaptiveSwitch.setAttribute('aria-checked', String(adaptiveOn));
+        const autoDarkOn = settings.auto_dark_sites !== false;
+        els.autoDarkSwitch.classList.toggle('on', autoDarkOn);
+        els.autoDarkSwitch.setAttribute('aria-checked', String(autoDarkOn));
+        const fontOn = !!settings.adaptive_font;
+        els.adaptiveFontSwitch.classList.toggle('on', fontOn);
+        els.adaptiveFontSwitch.setAttribute('aria-checked', String(fontOn));
+        const sbOn = settings.sponsorblock_enabled !== false;
+        els.sponsorblockSwitch.classList.toggle('on', sbOn);
+        els.sponsorblockSwitch.setAttribute('aria-checked', String(sbOn));
+        els.proxySwitch.classList.toggle('on', !!settings.proxy_enabled);
+        els.proxySwitch.setAttribute('aria-checked', String(!!settings.proxy_enabled));
+        els.proxyType.value = settings.proxy_type || 'socks5';
+        els.proxyHost.value = settings.proxy_host || '';
+        els.proxyPort.value = String(settings.proxy_port ?? 1080);
+        els.proxyUser.value = settings.proxy_username || '';
+        els.proxyPass.value = settings.proxy_password || '';
+        const bypassLocal = settings.proxy_bypass_local !== false;
+        els.bypassLocalSwitch.classList.toggle('on', bypassLocal);
+        els.bypassLocalSwitch.setAttribute('aria-checked', String(bypassLocal));
+        els.proxyBlacklist.value = settings.proxy_blacklist || '';
+
+        els.sleepSelect.value = String(settings.sleep_minutes ?? 3);
+        els.discardSelect.value = String(settings.discard_minutes ?? 15);
+        els.maxLiveSelect.value = String(settings.max_active_tabs ?? 8);
+        els.searchSelect.value = settings.search_engine || 'google';
+        els.homeSelect.value = settings.homepage_mode || 'newtab';
+        els.startupSelect.value = settings.startup_mode || 'restore';
+        els.adblockSwitch.classList.toggle('on', !!settings.adblock_enabled);
+        els.adblockSwitch.setAttribute('aria-checked', String(!!settings.adblock_enabled));
+      }
+
+      async function save(patch) {
+        const r = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        settings = await r.json();
+        LumenPage.applyTheme(settings.theme, settings.color_mode);
+        syncUI();
+      }
+
+      function readProxyPatch() {
+        return {
+          proxy_type: els.proxyType.value,
+          proxy_host: els.proxyHost.value.trim(),
+          proxy_port: Math.max(1, Math.min(65535, Number(els.proxyPort.value) || 1080)),
+          proxy_username: els.proxyUser.value.trim(),
+          proxy_password: els.proxyPass.value,
+          proxy_blacklist: els.proxyBlacklist.value,
+        };
+      }
+
+      els.themeFluent.addEventListener('click', () => save({ theme: 'fluent' }));
+      els.themeMac.addEventListener('click', () => save({ theme: 'macos' }));
+      els.themeOneUI.addEventListener('click', () => save({ theme: 'oneui' }));
+
+      window.addEventListener('lumen-theme', (e) => {
+        settings.theme = e.detail.theme;
+        settings.color_mode = e.detail.colorMode;
+        syncUI();
+      });
+      els.modeDark.addEventListener('click', () => save({ color_mode: 'dark' }));
+      els.modeLight.addEventListener('click', () => save({ color_mode: 'light' }));
+      els.adaptiveSwitch.addEventListener('click', () => save({ adaptive_theme: !(settings.adaptive_theme !== false) }));
+      els.autoDarkSwitch.addEventListener('click', () => save({ auto_dark_sites: !(settings.auto_dark_sites !== false) }));
+      els.adaptiveFontSwitch.addEventListener('click', () => save({ adaptive_font: !settings.adaptive_font }));
+      els.sponsorblockSwitch.addEventListener('click', () => save({ sponsorblock_enabled: !(settings.sponsorblock_enabled !== false) }));
+      els.proxySwitch.addEventListener('click', () => {
+        const patch = readProxyPatch();
+        patch.proxy_enabled = !settings.proxy_enabled;
+        save(patch);
+      });
+      els.bypassLocalSwitch.addEventListener('click', () => {
+        save({ proxy_bypass_local: !(settings.proxy_bypass_local !== false) });
+      });
+      els.proxySaveBtn.addEventListener('click', async () => {
+        await save(readProxyPatch());
+        els.proxyStatusText.className = 'status-text ok';
+        els.proxyStatusText.textContent = 'Proxy rules applied.';
+      });
+      els.proxyTestBtn.addEventListener('click', async () => {
+        const patch = readProxyPatch();
+        await save(patch);
+        els.proxyStatusText.className = 'status-text';
+        els.proxyStatusText.textContent = 'Testing proxy connection...';
+        try {
+          const r = await fetch('/api/proxy/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          });
+          const res = await r.json();
+          if (res.ok) {
+            els.proxyStatusText.className = 'status-text ok';
+            els.proxyStatusText.textContent = `Connected in ${res.latency_ms} ms`;
+          } else {
+            els.proxyStatusText.className = 'status-text err';
+            els.proxyStatusText.textContent = `Failed: ${res.error || 'Unknown error'}`;
+          }
+        } catch (e) {
+          els.proxyStatusText.className = 'status-text err';
+          els.proxyStatusText.textContent = 'Test request failed';
+        }
+      });
+
+      els.sleepSelect.addEventListener('change', () => save({ sleep_minutes: Number(els.sleepSelect.value) }));
+      els.discardSelect.addEventListener('change', () => save({ discard_minutes: Number(els.discardSelect.value) }));
+      els.maxLiveSelect.addEventListener('change', () => save({ max_active_tabs: Number(els.maxLiveSelect.value) }));
+      els.searchSelect.addEventListener('change', () => save({ search_engine: els.searchSelect.value }));
+      els.homeSelect.addEventListener('change', () => save({ homepage_mode: els.homeSelect.value }));
+      els.startupSelect.addEventListener('change', () => save({ startup_mode: els.startupSelect.value }));
+      els.adblockSwitch.addEventListener('click', () => save({ adblock_enabled: !settings.adblock_enabled }));
+
+      async function refreshRam() {
+        try {
+          const r = await fetch('/api/telemetry');
+          const t = await r.json();
+          els.ramSummary.textContent = `Total ${t.total_mb} MB (App ${t.app_mb} MB + WebView2 ${t.engine_mb} MB)  ·  ${t.tabs_total} tabs (${t.tabs_sleeping} sleeping, ${t.tabs_discarded} unloaded)`;
+        } catch (e) {}
+      }
+
+      document.getElementById('freeNowBtn').addEventListener('click', async () => {
+        await LumenPage.action('free_memory');
+        setTimeout(refreshRam, 400);
+      });
+
+      document.getElementById('clearCacheBtn').addEventListener('click', async () => {
+        await LumenPage.action('clear_browsing_data', { history: true, cookies: false, downloads: false });
+        els.clearStatus.textContent = 'Cache and history cleared.';
+      });
+
+      document.getElementById('clearAllBtn').addEventListener('click', async () => {
+        await LumenPage.action('clear_browsing_data', { history: true, cookies: true, downloads: true });
+        els.clearStatus.textContent = 'Cache, history, downloads, and cookies cleared.';
+      });
+
+      syncUI();
+      refreshRam();
+      setInterval(refreshRam, 4000);
+
+      if (new URLSearchParams(location.search).get('section') === 'proxy') {
+        document.getElementById('proxySection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    })();
+  </script>
+</body>
+</html>

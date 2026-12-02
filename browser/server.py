@@ -1,0 +1,326 @@
+"""Lightweight localhost HTTP server for internal UI assets, fonts, pages, and browser REST API."""
+
+from __future__ import annotations
+
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import threading
+from typing import Any, Callable
+from urllib.parse import parse_qs, quote_plus, urlparse
+import urllib.request
+
+from .paths import resource_path
+from .proxy import (
+    LocalProxyRouter,
+    add_host_to_blacklist,
+    extract_host,
+    remove_host_from_blacklist,
+    test_proxy_connection,
+)
+from .storage import BrowserStorage, normalize_input_to_url
+
+
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
+
+class LocalBrowserServer:
+    """Serves assets/ and /api/* on 127.0.0.1:<ephemeral_port>."""
+
+    def __init__(
+        self,
+        storage: BrowserStorage,
+        on_action: Callable[[str, dict[str, Any]], Any] | None = None,
+        get_telemetry: Callable[[], dict[str, Any]] | None = None,
+        proxy_router: LocalProxyRouter | None = None,
+    ):
+        self.storage = storage
+        self.on_action = on_action
+        self.get_telemetry = get_telemetry
+        self.proxy_router = proxy_router
+        self.assets_dir = Path(resource_path("assets")).resolve()
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port: int = 0
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self) -> int:
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return  # silent in normal operation
+
+            def _send_json(self, payload: Any, status: int = 200) -> None:
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _read_json(self) -> dict[str, Any]:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0 or length > 2 * 1024 * 1024:
+                    return {}
+                raw = self.rfile.read(length)
+                try:
+                    data = json.loads(raw.decode("utf-8"))
+                    return data if isinstance(data, dict) else {}
+                except Exception:
+                    return {}
+
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                path = parsed.path
+                qs = parse_qs(parsed.query)
+
+                if path.startswith("/api/"):
+                    self._handle_api_get(path, qs)
+                    return
+
+                # Serve static asset safely
+                rel = path.lstrip("/")
+                if not rel:
+                    rel = "pages/newtab.html"
+                target = (parent.assets_dir / rel).resolve()
+                try:
+                    target.relative_to(parent.assets_dir)
+                except ValueError:
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
+                if not target.is_file():
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+
+                ctype, _ = mimetypes.guess_type(str(target))
+                if not ctype:
+                    ctype = "application/octet-stream"
+                if ctype.startswith(("text/", "application/javascript", "application/json")):
+                    ctype += "; charset=utf-8"
+
+                data = target.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                if rel.startswith("fonts/"):
+                    self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                else:
+                    self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self) -> None:
+                parsed = urlparse(self.path)
+                self._handle_api_post(parsed.path, self._read_json())
+
+            def do_DELETE(self) -> None:
+                parsed = urlparse(self.path)
+                self._handle_api_delete(parsed.path)
+
+            def _handle_api_get(self, path: str, qs: dict[str, list[str]]) -> None:
+                if path == "/api/settings":
+                    self._send_json(parent.storage.get_settings())
+                elif path == "/api/history":
+                    q = (qs.get("q") or [""])[0]
+                    limit = int((qs.get("limit") or ["200"])[0])
+                    self._send_json({"items": parent.storage.get_history(q, min(limit, 500))})
+                elif path == "/api/bookmarks":
+                    q = (qs.get("q") or [""])[0]
+                    self._send_json({"items": parent.storage.get_bookmarks(q)})
+                elif path == "/api/downloads":
+                    self._send_json({"items": parent.storage.get_downloads(150)})
+                elif path == "/api/shortcuts":
+                    self._send_json({"items": parent.storage.get_shortcuts()})
+                elif path == "/api/telemetry":
+                    data = parent.get_telemetry() if parent.get_telemetry else {}
+                    self._send_json(data)
+                elif path == "/api/proxy/status":
+                    s = parent.storage.get_settings()
+                    host = extract_host((qs.get("host") or [""])[0])
+                    bypassed = parent.proxy_router.is_host_bypassed(host) if (parent.proxy_router and host) else False
+                    self._send_json(
+                        {
+                            "enabled": bool(s.get("proxy_enabled", False)),
+                            "type": s.get("proxy_type", "socks5"),
+                            "host": s.get("proxy_host", ""),
+                            "port": s.get("proxy_port", 1080),
+                            "bypass_local": bool(s.get("proxy_bypass_local", True)),
+                            "host_checked": host,
+                            "host_bypassed": bypassed,
+                        }
+                    )
+                elif path == "/api/suggest":
+                    q = (qs.get("q") or [""])[0].strip()
+                    local = parent.storage.search_suggestions(q, limit=5) if q else []
+                    remote: list[dict[str, Any]] = []
+                    if q and len(q) >= 2 and "://" not in q and not q.startswith("lumen:"):
+                        remote = parent._fetch_google_suggestions(q, limit=5)
+                    settings = parent.storage.get_settings()
+                    direct_url = normalize_input_to_url(q, settings.get("search_engine", "google")) if q else ""
+                    self._send_json(
+                        {
+                            "query": q,
+                            "direct_url": direct_url,
+                            "local": local,
+                            "remote": remote,
+                        }
+                    )
+                else:
+                    self._send_json({"error": "not_found"}, 404)
+
+            def _handle_api_post(self, path: str, body: dict[str, Any]) -> None:
+                if path == "/api/settings":
+                    updated = parent.storage.update_settings(body)
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json(updated)
+                elif path == "/api/history/clear":
+                    parent.storage.clear_history()
+                    self._send_json({"ok": True})
+                elif path == "/api/bookmarks":
+                    url = str(body.get("url", "")).strip()
+                    title = str(body.get("title", "")).strip()
+                    folder = str(body.get("folder", "Bookmarks")).strip() or "Bookmarks"
+                    if not url:
+                        self._send_json({"error": "url_required"}, 400)
+                        return
+                    item = parent.storage.add_bookmark(normalize_input_to_url(url), title, folder)
+                    if parent.on_action:
+                        parent.on_action("bookmarks_changed", {})
+                    self._send_json(item)
+                elif path == "/api/shortcuts":
+                    url = str(body.get("url", "")).strip()
+                    title = str(body.get("title", "")).strip()
+                    if not url:
+                        self._send_json({"error": "url_required"}, 400)
+                        return
+                    item = parent.storage.add_shortcut(title, url)
+                    self._send_json(item)
+                elif path == "/api/downloads/clear":
+                    parent.storage.clear_downloads()
+                    self._send_json({"ok": True})
+                elif path == "/api/downloads/action":
+                    if parent.on_action:
+                        res = parent.on_action("download_action", body)
+                        self._send_json({"ok": True, "result": res})
+                    else:
+                        self._send_json({"ok": False})
+                elif path == "/api/proxy/test":
+                    cfg = dict(parent.storage.get_settings())
+                    for k in ("proxy_type", "proxy_host", "proxy_port", "proxy_username", "proxy_password"):
+                        if k in body:
+                            cfg[k] = body[k]
+                    res = test_proxy_connection(cfg)
+                    self._send_json(res)
+                elif path == "/api/proxy/bypass":
+                    host = extract_host(str(body.get("host", "")))
+                    if not host:
+                        self._send_json({"error": "host_required"}, 400)
+                        return
+                    cur = parent.storage.get_settings()
+                    bl = str(cur.get("proxy_blacklist", "") or "")
+                    bypass = body.get("bypass")
+                    if bypass is None:
+                        is_currently = parent.proxy_router.is_host_bypassed(host) if parent.proxy_router else False
+                        bypass = not is_currently
+                    new_bl = add_host_to_blacklist(bl, host) if bypass else remove_host_from_blacklist(bl, host)
+                    updated = parent.storage.update_settings({"proxy_blacklist": new_bl})
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json({"ok": True, "host": host, "bypassed": bool(bypass), "settings": updated})
+                elif path == "/api/action":
+                    act = str(body.get("action", "")).strip()
+                    payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
+                    res = parent.on_action(act, payload) if (parent.on_action and act) else None
+                    self._send_json({"ok": True, "result": res})
+                else:
+                    self._send_json({"error": "not_found"}, 404)
+
+            def _handle_api_delete(self, path: str) -> None:
+                parts = [p for p in path.split("/") if p]
+                # /api/<resource>/<id>
+                if len(parts) == 3 and parts[0] == "api":
+                    res, item_id = parts[1], parts[2]
+                    if res == "history" and item_id.isdigit():
+                        parent.storage.delete_history_item(int(item_id))
+                        self._send_json({"ok": True})
+                        return
+                    if res == "bookmarks" and item_id.isdigit():
+                        parent.storage.delete_bookmark(int(item_id))
+                        if parent.on_action:
+                            parent.on_action("bookmarks_changed", {})
+                        self._send_json({"ok": True})
+                        return
+                    if res == "shortcuts" and item_id.isdigit():
+                        parent.storage.delete_shortcut(int(item_id))
+                        self._send_json({"ok": True})
+                        return
+                    if res == "downloads":
+                        parent.storage.delete_download(item_id)
+                        self._send_json({"ok": True})
+                        return
+                self._send_json({"error": "not_found"}, 404)
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self.port = self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever, name="LumenLocalHTTP", daemon=True)
+        self._thread.start()
+        return self.port
+
+    def stop(self) -> None:
+        if self._server:
+            try:
+                self._server.shutdown()
+                self._server.server_close()
+            except Exception:
+                pass
+            self._server = None
+
+    def _fetch_google_suggestions(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        try:
+            url = f"https://suggestqueries.google.com/complete/search?client=firefox&q={quote_plus(query)}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            s = self.storage.get_settings()
+            if (
+                self.proxy_router is not None
+                and self.proxy_router.port > 0
+                and s.get("proxy_enabled")
+                and s.get("proxy_host")
+                and not self.proxy_router.is_host_bypassed("suggestqueries.google.com")
+            ):
+                opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler(
+                        {
+                            "http": self.proxy_router.local_proxy_url,
+                            "https": self.proxy_router.local_proxy_url,
+                        }
+                    )
+                )
+                resp_ctx = opener.open(req, timeout=1.8)
+            else:
+                resp_ctx = urllib.request.urlopen(req, timeout=1.2)
+            with resp_ctx as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if isinstance(data, list) and len(data) >= 2 and isinstance(data[1], list):
+                out = []
+                for s_item in data[1][:limit]:
+                    if isinstance(s_item, str) and s_item.strip():
+                        out.append({"type": "search", "text": s_item.strip()})
+                return out
+        except Exception:
+            pass
+        return []

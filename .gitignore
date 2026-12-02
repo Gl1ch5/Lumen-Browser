@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+dist_*/
+tests/out*/
+*.log
+*.db
+.vscode/
+.idea/

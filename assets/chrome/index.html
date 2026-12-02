@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/chrome/chrome.css" />
+</head>
+<body>
+  <header id="chromeBar" class="chrome-bar" data-drag-region="true">
+    <!-- macOS left traffic lights -->
+    <div id="macControls" class="mac-controls" aria-label="Window controls">
+      <button class="tl-btn tl-close" data-win="close" title="Close" aria-label="Close">
+        <svg viewBox="0 0 8 8"><path d="M1.8 1.8l4.4 4.4M6.2 1.8L1.8 6.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+      </button>
+      <button class="tl-btn tl-min" data-win="min" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 8 8"><path d="M1.5 4h5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+      </button>
+      <button class="tl-btn tl-max" data-win="max" title="Maximize" aria-label="Maximize">
+        <svg viewBox="0 0 8 8"><path d="M1.8 4h4.4M4 1.8v4.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <!-- Compact navigation buttons -->
+    <div class="nav-group">
+      <button id="btnBack" class="icon-btn" title="Back (Alt+Left)" aria-label="Back"></button>
+      <button id="btnForward" class="icon-btn" title="Forward (Alt+Right)" aria-label="Forward"></button>
+      <button id="btnReload" class="icon-btn" title="Reload (Ctrl+R)" aria-label="Reload"></button>
+    </div>
+
+    <!-- Single-row adaptive tabs area -->
+    <div id="tabsWrap" class="tabs-wrap" data-drag-region="true">
+      <div id="tabsStrip" class="tabs-strip" role="tablist"></div>
+      <button id="btnNewTab" class="icon-btn new-tab-btn" title="New Tab (Ctrl+T)" aria-label="New Tab"></button>
+      <div class="drag-spacer" data-drag-region="true"></div>
+    </div>
+
+    <!-- Right-side compact shortened URL pill & symmetric actions -->
+    <div class="right-group">
+      <div id="urlPill" class="url-pill" title="Click or press Ctrl+L to search or enter address">
+        <span id="urlIcon" class="url-icon"></span>
+        <span id="urlShort" class="url-short">google.com</span>
+        <input id="urlInput" class="url-input" type="text" spellcheck="false" autocomplete="off" placeholder="Search Google or enter URL" aria-label="Address bar" />
+        <button id="btnZoom" class="zoom-chip" title="Reset Zoom (Ctrl+0)" hidden>100%</button>
+        <button id="btnBookmark" class="pill-action-btn" title="Bookmark (Ctrl+D)" aria-label="Bookmark"></button>
+        <div id="loadBar" class="load-bar"></div>
+      </div>
+
+      <button id="btnProxy" class="icon-btn proxy-btn" title="Proxy" aria-label="Proxy">
+        <span class="proxy-icon"></span>
+        <span id="proxyDot" class="proxy-dot" hidden></span>
+      </button>
+
+      <button id="btnTools" class="icon-btn tools-btn" title="Tools & Extensions" aria-label="Tools"></button>
+
+      <button id="btnMenu" class="icon-btn menu-btn" title="Menu" aria-label="Menu">
+        <span id="menuIcon" class="menu-btn-icon"></span>
+        <svg id="dlRing" class="dl-ring" viewBox="0 0 24 24" hidden>
+          <circle class="dl-ring-bg" cx="12" cy="12" r="9.5" />
+          <circle id="dlRingFg" class="dl-ring-fg" cx="12" cy="12" r="9.5" />
+        </svg>
+        <span id="dlCount" class="dl-count" hidden></span>
+      </button>
+      <!-- Windows 11 Fluent / One UI right window controls -->
+      <div id="winControls" class="win-controls" aria-label="Window controls">
+        <button class="win-btn" data-win="min" id="winMin" title="Minimize" aria-label="Minimize"></button>
+        <button class="win-btn" data-win="max" id="winMax" title="Maximize" aria-label="Maximize"></button>
+        <button class="win-btn win-close" data-win="close" id="winClose" title="Close" aria-label="Close"></button>
+      </div>
+    </div>
+  </header>
+
+  <script src="/shared/icons.js"></script>
+  <script src="/chrome/chrome.js"></script>
+</body>
+</html>

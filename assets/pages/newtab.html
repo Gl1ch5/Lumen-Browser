@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Google</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+  <style>
+    .home-wrap {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 24px 20px 20px;
+    }
+
+    .home-top {
+      width: 100%;
+      max-width: 880px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .top-link {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--radius-btn);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--transition-fast), color var(--transition-fast);
+    }
+    .top-link:hover {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+
+    .home-center {
+      width: 100%;
+      max-width: 584px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      margin: auto 0;
+      padding: 20px 0 40px;
+    }
+
+    .google-wordmark {
+      height: 54px;
+      width: auto;
+      display: block;
+      user-select: none;
+    }
+
+    .search-box-wrap {
+      width: 100%;
+      position: relative;
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 48px;
+      padding: 0 14px 0 18px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid transparent;
+      transition: border-color var(--transition-fast), background-color var(--transition-fast);
+    }
+
+    .search-box:hover {
+      background: var(--bg-surface-hover);
+    }
+
+    .search-box:focus-within {
+      border-color: var(--border-strong);
+      background: var(--bg-pill-focus);
+    }
+
+    .search-box-icon {
+      width: 17px;
+      height: 17px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      display: inline-flex;
+    }
+    .search-box-icon svg { width: 17px; height: 17px; }
+
+    .home-search-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 15px;
+      font-weight: 400;
+    }
+
+    .home-search-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .home-suggestions {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 6px);
+      background: var(--bg-overlay);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      padding: 6px;
+      z-index: 30;
+      display: none;
+    }
+    .home-suggestions.open {
+      display: block;
+    }
+
+    .home-sug-item {
+      width: 100%;
+      padding: 8px 12px;
+      border: none;
+      border-radius: var(--radius-btn);
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .home-sug-item:hover,
+    .home-sug-item.selected {
+      background: var(--bg-surface-hover);
+    }
+    .home-sug-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 45%;
+    }
+
+    /* Speed Dial */
+    .shortcuts-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+      gap: 8px;
+    }
+
+    .shortcut-tile {
+      position: relative;
+      padding: 12px 6px 10px;
+      border-radius: var(--radius-card);
+      border: 1px solid transparent;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: background-color var(--transition-fast), border-color var(--transition-fast);
+    }
+    .shortcut-tile:hover {
+      background: var(--bg-surface);
+    }
+
+    .shortcut-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: var(--radius-tab);
+      background: var(--bg-surface);
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      overflow: hidden;
+    }
+    :root[data-theme="oneui"] .shortcut-icon {
+      border-radius: 15px;
+    }
+    .shortcut-icon img {
+      width: 22px;
+      height: 22px;
+      object-fit: contain;
+    }
+
+    .shortcut-label {
+      width: 100%;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .shortcut-tile:hover .shortcut-label {
+      color: var(--text-primary);
+    }
+
+    .shortcut-del {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: none;
+      background: var(--bg-surface-hover);
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .shortcut-tile:hover .shortcut-del {
+      display: inline-flex;
+    }
+    .shortcut-del:hover {
+      background: var(--danger);
+      color: #ffffff;
+    }
+
+    /* Inline add shortcut form */
+    .add-form {
+      width: 100%;
+      display: none;
+      gap: 8px;
+      padding: 12px;
+      border-radius: var(--radius-card);
+      background: var(--bg-surface);
+      border: none;
+    }
+    .add-form.open {
+      display: flex;
+    }
+    .add-form input {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    /* Minimal Footer Telemetry */
+    .home-footer {
+      width: 100%;
+      max-width: 880px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      flex-wrap: wrap;
+    }
+
+    .footer-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .chip-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: none;
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--transition-fast), color var(--transition-fast);
+    }
+    .chip-btn:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <main class="home-wrap">
+    <nav class="home-top">
+      <button class="top-link" data-page="bookmarks">Bookmarks</button>
+      <button class="top-link" data-page="history">History</button>
+      <button class="top-link" data-page="downloads">Downloads</button>
+      <button class="top-link" data-page="settings">Settings</button>
+    </nav>
+
+    <section class="home-center">
+      <!-- Clean crisp Google wordmark -->
+      <svg class="google-wordmark" viewBox="0 0 272 92" aria-label="Google" role="img">
+        <path fill="#4285F4" d="M115.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18C71.25 34.32 81.24 25 93.5 25s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44S80.99 39.2 80.99 47.18c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
+        <path fill="#EA4335" d="M163.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18c0-12.85 9.99-22.18 22.25-22.18s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44s-12.51 5.46-12.51 13.44c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
+        <path fill="#FBBC05" d="M209.75 26.34v39.82c0 16.38-9.66 23.07-21.08 23.07-10.75 0-17.22-7.19-19.66-13.07l8.48-3.53c1.51 3.61 5.21 7.87 11.17 7.87 7.31 0 11.84-4.51 11.84-13v-3.19h-.34c-2.18 2.69-6.38 5.04-11.68 5.04-11.09 0-21.25-9.66-21.25-22.09 0-12.52 10.16-22.26 21.25-22.26 5.29 0 9.49 2.35 11.68 4.96h.34v-3.61h9.25zm-8.56 20.92c0-7.81-5.21-13.52-11.84-13.52-6.72 0-12.35 5.71-12.35 13.52 0 7.73 5.63 13.36 12.35 13.36 6.63 0 11.84-5.63 11.84-13.36z"/>
+        <path fill="#4285F4" d="M225 3v65h-9.5V3h9.5z"/>
+        <path fill="#34A853" d="M262.02 54.48l7.56 5.04c-2.44 3.61-8.32 9.83-18.48 9.83-12.6 0-22.01-9.74-22.01-22.18 0-13.19 9.49-22.18 20.92-22.18 11.51 0 17.14 9.16 18.98 14.11l1.01 2.52-29.65 12.28c2.27 4.45 5.8 6.72 10.75 6.72 4.96 0 8.4-2.44 10.92-6.14zm-23.27-7.98l19.82-8.23c-1.09-2.77-4.37-4.7-8.23-4.7-4.95 0-11.84 4.37-11.59 12.93z"/>
+        <path fill="#EA4335" d="M35.29 41.41V32H67c.31 1.64.47 3.58.47 5.68 0 7.06-1.93 15.79-8.15 22.01-6.05 6.3-13.78 9.66-24.02 9.66C16.32 69.35.36 53.89.36 34.91.36 15.93 16.32.47 35.3.47c10.5 0 17.98 4.12 23.6 9.49l-6.64 6.64c-4.03-3.78-9.49-6.72-16.97-6.72-13.86 0-24.7 11.17-24.7 25.03 0 13.86 10.84 25.03 24.7 25.03 8.99 0 14.11-3.61 17.39-6.89 2.66-2.66 4.41-6.46 5.1-11.65l-22.49.01z"/>
+      </svg>
+
+      <div class="search-box-wrap">
+        <form id="searchForm" class="search-box">
+          <span id="searchIcon" class="search-box-icon"></span>
+          <input id="homeSearch" class="home-search-input" type="text" placeholder="Search Google or type a URL" autocomplete="off" autofocus />
+        </form>
+        <div id="homeSuggestions" class="home-suggestions"></div>
+      </div>
+
+      <div id="shortcutsGrid" class="shortcuts-grid"></div>
+
+      <form id="addShortcutForm" class="add-form">
+        <input id="scTitle" class="text-input" type="text" placeholder="Name" required />
+        <input id="scUrl" class="text-input" type="text" placeholder="https://example.com" required />
+        <button type="submit" class="btn btn-primary">Add</button>
+        <button type="button" id="cancelAddSc" class="btn">Cancel</button>
+      </form>
+    </section>
+
+    <footer class="home-footer">
+      <div class="footer-group">
+        <span id="ramText">RAM -- MB</span>
+        <button id="btnFreeRam" class="chip-btn">Free idle tabs</button>
+      </div>
+      <div class="footer-group">
+        <button id="btnQuickTheme" class="chip-btn">Style: Fluent UI</button>
+        <button id="btnQuickMode" class="chip-btn">Dark</button>
+      </div>
+    </footer>
+  </main>
+
+  <script src="/shared/icons.js"></script>
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      let settings = await LumenPage.initTheme();
+      const searchInput = document.getElementById('homeSearch');
+      const sugBox = document.getElementById('homeSuggestions');
+      const grid = document.getElementById('shortcutsGrid');
+      const addForm = document.getElementById('addShortcutForm');
+      const ramText = document.getElementById('ramText');
+      const btnQuickTheme = document.getElementById('btnQuickTheme');
+      const btnQuickMode = document.getElementById('btnQuickMode');
+
+      let sugItems = [];
+      let sugIdx = -1;
+      let sugTimer = null;
+
+      function syncChromeLabels() {
+        document.getElementById('searchIcon').innerHTML = LumenIcons.get('search', settings.theme);
+        const label = settings.theme === 'fluent' ? 'Fluent UI' : settings.theme === 'oneui' ? 'One UI' : 'macOS';
+        btnQuickTheme.textContent = `Style: ${label}`;
+        btnQuickMode.textContent = settings.color_mode === 'dark' ? 'Dark' : 'Light';
+      }
+      syncChromeLabels();
+
+      window.addEventListener('lumen-theme', (e) => {
+        settings.theme = e.detail.theme;
+        settings.color_mode = e.detail.colorMode;
+        syncChromeLabels();
+      });
+
+      document.querySelectorAll('[data-page]').forEach((btn) => {
+        btn.addEventListener('click', () => LumenPage.action('open_internal', { page: btn.dataset.page }));
+      });
+
+      btnQuickTheme.addEventListener('click', async () => {
+        const order = ['fluent', 'macos', 'oneui'];
+        const idx = order.indexOf(settings.theme);
+        const next = order[(idx + 1) % order.length];
+        const r = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme: next }),
+        });
+        settings = await r.json();
+        LumenPage.applyTheme(settings.theme, settings.color_mode);
+      });
+
+      btnQuickMode.addEventListener('click', async () => {
+        const next = settings.color_mode === 'dark' ? 'light' : 'dark';
+        const r = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ color_mode: next }),
+        });
+        settings = await r.json();
+        LumenPage.applyTheme(settings.theme, settings.color_mode);
+      });
+
+      // Search & Suggestions
+      document.getElementById('searchForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const chosen = sugIdx >= 0 && sugItems[sugIdx] ? sugItems[sugIdx].target : searchInput.value.trim();
+        if (chosen) LumenPage.action('navigate', { url: chosen });
+      });
+
+      function renderSuggestions() {
+        if (!sugItems.length) {
+          sugBox.classList.remove('open');
+          sugBox.innerHTML = '';
+          return;
+        }
+        sugBox.innerHTML = sugItems.map((it, i) => `
+          <button type="button" class="home-sug-item ${i === sugIdx ? 'selected' : ''}" data-idx="${i}">
+            <span>${LumenPage.esc(it.title)}</span>
+            <span class="home-sug-sub">${LumenPage.esc(it.sub)}</span>
+          </button>
+        `).join('');
+        sugBox.classList.add('open');
+        sugBox.querySelectorAll('.home-sug-item').forEach((b) => {
+          b.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            const item = sugItems[Number(b.dataset.idx)];
+            if (item) LumenPage.action('navigate', { url: item.target });
+          });
+        });
+      }
+
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim();
+        clearTimeout(sugTimer);
+        if (!q) {
+          sugItems = [];
+          sugIdx = -1;
+          renderSuggestions();
+          return;
+        }
+        sugTimer = setTimeout(async () => {
+          try {
+            const r = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+            const d = await r.json();
+            const list = [];
+            (d.local || []).forEach((x) => list.push({ title: x.title || x.url, sub: LumenPage.domainOf(x.url), target: x.url }));
+            (d.remote || []).forEach((x) => list.push({ title: x.text, sub: 'Google', target: x.text }));
+            sugItems = list.slice(0, 6);
+            sugIdx = -1;
+            renderSuggestions();
+          } catch (e) {}
+        }, 70);
+      });
+
+      searchInput.addEventListener('keydown', (e) => {
+        if (!sugItems.length) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          sugIdx = (sugIdx + 1) % sugItems.length;
+          renderSuggestions();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          sugIdx = (sugIdx - 1 + sugItems.length) % sugItems.length;
+          renderSuggestions();
+        } else if (e.key === 'Escape') {
+          sugItems = [];
+          sugIdx = -1;
+          renderSuggestions();
+        }
+      });
+
+      searchInput.addEventListener('blur', () => {
+        setTimeout(() => sugBox.classList.remove('open'), 150);
+      });
+
+      // Speed Dial Shortcuts
+      async function loadShortcuts() {
+        const r = await fetch('/api/shortcuts');
+        const d = await r.json();
+        const items = d.items || [];
+        grid.innerHTML = '';
+
+        items.forEach((sc) => {
+          const tile = document.createElement('div');
+          tile.className = 'shortcut-tile';
+          tile.title = sc.url;
+          const fav = LumenPage.faviconFor(sc.url);
+          const initial = (sc.title || '?')[0].toUpperCase();
+          tile.innerHTML = `
+            <button class="shortcut-del" title="Remove">&times;</button>
+            <div class="shortcut-icon"><img src="${LumenPage.esc(fav)}" alt="" /></div>
+            <div class="shortcut-label">${LumenPage.esc(sc.title)}</div>
+          `;
+          const img = tile.querySelector('img');
+          img.onerror = () => { img.parentElement.textContent = initial; };
+          tile.addEventListener('click', (ev) => {
+            if (ev.target.closest('.shortcut-del')) return;
+            LumenPage.action('navigate', { url: sc.url });
+          });
+          tile.querySelector('.shortcut-del').addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            await fetch(`/api/shortcuts/${sc.id}`, { method: 'DELETE' });
+            loadShortcuts();
+          });
+          grid.appendChild(tile);
+        });
+
+        // Add shortcut tile
+        const addTile = document.createElement('div');
+        addTile.className = 'shortcut-tile';
+        addTile.innerHTML = `
+          <div class="shortcut-icon">+</div>
+          <div class="shortcut-label">Add site</div>
+        `;
+        addTile.addEventListener('click', () => {
+          addForm.classList.toggle('open');
+          if (addForm.classList.contains('open')) document.getElementById('scTitle').focus();
+        });
+        grid.appendChild(addTile);
+      }
+
+      addForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('scTitle').value.trim();
+        const url = document.getElementById('scUrl').value.trim();
+        if (!url) return;
+        await fetch('/api/shortcuts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title || url, url }),
+        });
+        addForm.reset();
+        addForm.classList.remove('open');
+        loadShortcuts();
+      });
+
+      document.getElementById('cancelAddSc').addEventListener('click', () => {
+        addForm.classList.remove('open');
+      });
+
+      // Telemetry
+      async function refreshTelemetry() {
+        try {
+          const r = await fetch('/api/telemetry');
+          const t = await r.json();
+          const sleepCount = (t.tabs_sleeping || 0) + (t.tabs_discarded || 0);
+          ramText.textContent = `RAM ${t.total_mb ?? 0} MB  ·  ${t.tabs_total ?? 1} tabs (${sleepCount} sleeping)`;
+        } catch (e) {}
+      }
+
+      document.getElementById('btnFreeRam').addEventListener('click', async () => {
+        await LumenPage.action('free_memory');
+        setTimeout(refreshTelemetry, 400);
+      });
+
+      loadShortcuts();
+      refreshTelemetry();
+      setInterval(refreshTelemetry, 5000);
+    })();
+  </script>
+</body>
+</html>

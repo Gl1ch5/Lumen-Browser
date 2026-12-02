@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" data-theme="fluent" data-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bookmarks</title>
+  <link rel="stylesheet" href="/shared/themes.css" />
+  <link rel="stylesheet" href="/pages/pages.css" />
+  <style>
+    .add-bm-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .add-bm-row input { flex: 1 1 180px; }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-header">
+      <h1 class="page-title">Bookmarks</h1>
+      <div class="header-actions">
+        <input id="searchInput" class="search-input" type="search" placeholder="Search bookmarks" style="width: 240px;" />
+      </div>
+    </header>
+
+    <form id="addForm" class="add-bm-row">
+      <input id="bmTitle" class="text-input" type="text" placeholder="Title" required />
+      <input id="bmUrl" class="text-input" type="text" placeholder="https://example.com" required />
+      <input id="bmFolder" class="text-input" type="text" placeholder="Folder" value="Bookmarks" style="max-width: 150px;" />
+      <button type="submit" class="btn btn-primary">Add bookmark</button>
+    </form>
+
+    <div id="content"></div>
+  </div>
+
+  <script src="/pages/pages.js"></script>
+  <script>
+    (async () => {
+      await LumenPage.initTheme();
+      const content = document.getElementById('content');
+      const searchInput = document.getElementById('searchInput');
+
+      async function load(q = '') {
+        const r = await fetch(`/api/bookmarks?q=${encodeURIComponent(q)}`);
+        const data = await r.json();
+        const items = data.items || [];
+        if (!items.length) {
+          content.innerHTML = '<div class="card"><div class="empty-state">No bookmarks saved yet. Press Ctrl+D on any page to bookmark it.</div></div>';
+          return;
+        }
+        const html = items.map((it) => {
+          const fav = LumenPage.faviconFor(it.url, it.favicon);
+          return `
+            <div class="list-row">
+              <img class="row-favicon" src="${LumenPage.esc(fav)}" alt="" onerror="this.style.visibility='hidden'" />
+              <div class="row-main" data-open="${LumenPage.esc(it.url)}">
+                <div class="row-title">${LumenPage.esc(it.title || it.url)}</div>
+                <div class="row-url">${LumenPage.esc(it.url)}</div>
+              </div>
+              <span class="row-meta">${LumenPage.esc(it.folder || 'Bookmarks')}</span>
+              <button class="btn btn-sm" data-del="${it.id}">Remove</button>
+            </div>
+          `;
+        }).join('');
+        content.innerHTML = `<div class="card list-group">${html}</div>`;
+
+        content.querySelectorAll('[data-open]').forEach((el) => {
+          el.addEventListener('click', () => LumenPage.action('navigate', { url: el.dataset.open }));
+        });
+        content.querySelectorAll('[data-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await fetch(`/api/bookmarks/${btn.dataset.del}`, { method: 'DELETE' });
+            load(searchInput.value.trim());
+          });
+        });
+      }
+
+      document.getElementById('addForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('bmTitle').value.trim();
+        const url = document.getElementById('bmUrl').value.trim();
+        const folder = document.getElementById('bmFolder').value.trim() || 'Bookmarks';
+        if (!url) return;
+        await fetch('/api/bookmarks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title || url, url, folder }),
+        });
+        document.getElementById('bmTitle').value = '';
+        document.getElementById('bmUrl').value = '';
+        load(searchInput.value.trim());
+      });
+
+      let timer = null;
+      searchInput.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => load(searchInput.value.trim()), 120);
+      });
+
+      load();
+    })();
+  </script>
+</body>
+</html>

@@ -259,6 +259,7 @@ class OverlayController:
             "mode": mode,
             "theme": app.settings.get("theme", "fluent"),
             "colorMode": app.settings.get("color_mode", "dark"),
+            "lang": app.settings.get("ui_lang", "ru"),
             "adaptiveTheme": app.get_active_adaptive_theme(),
             "modsCss": app.mod_manager.get_active_chrome_css(),
             "data": data or {},

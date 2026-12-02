@@ -17,26 +17,21 @@
   </div>
 
   <div class="home-wrap">
-    <nav class="home-top" aria-label="Быстрые разделы">
-      <button type="button" class="top-link" data-page="bookmarks">
+    <nav class="home-top" aria-label="Навигация">
+      <button type="button" class="top-icon-btn" data-page="bookmarks" data-i18n-title="nav.bookmarks" title="Закладки">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3 4.4 13.2l.7-4-2.9-2.8 4-.6z"/></svg>
-        <span>Закладки</span>
       </button>
-      <button type="button" class="top-link" data-page="history">
+      <button type="button" class="top-icon-btn" data-page="history" data-i18n-title="nav.history" title="История">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.4l2.2 1.4"/></svg>
-        <span>История</span>
       </button>
-      <button type="button" class="top-link" data-page="downloads">
+      <button type="button" class="top-icon-btn" data-page="downloads" data-i18n-title="nav.downloads" title="Загрузки">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m0 0l-3-3m3 3l3-3M3 13h10"/></svg>
-        <span>Загрузки</span>
       </button>
-      <button type="button" class="top-link" data-page="passwords">
+      <button type="button" class="top-icon-btn" data-page="passwords" data-i18n-title="nav.passwords" title="Пароли">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.2" width="9" height="6" rx="1.6"/><path d="M5.6 7.2V5.3a2.4 2.4 0 1 1 4.8 0v1.9"/></svg>
-        <span>Пароли</span>
       </button>
-      <button type="button" class="top-link" data-page="settings">
+      <button type="button" class="top-icon-btn" data-page="settings" data-i18n-title="nav.settings" title="Настройки">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round"/></svg>
-        <span>Настройки</span>
       </button>
     </nav>
 
@@ -51,7 +46,7 @@
           <span class="search-box-icon" aria-hidden="true">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="M10.6 10.6L14 14"/></svg>
           </span>
-          <input id="searchInput" class="home-search-input" type="text" placeholder="Поиск в Google или адрес сайта" autofocus />
+          <input id="searchInput" class="home-search-input" type="text" data-i18n-placeholder="home.search_placeholder" placeholder="Поиск или адрес сайта" autofocus />
         </form>
         <div id="suggestions" class="home-suggestions"></div>
       </div>
@@ -59,62 +54,71 @@
       <div id="shortcutsGrid" class="shortcuts-grid"></div>
 
       <form id="addForm" class="add-form">
-        <input id="scTitle" type="text" placeholder="Название" required />
-        <input id="scUrl" type="text" placeholder="https://example.com" required />
-        <button type="submit" class="btn btn-primary">Добавить</button>
-        <button type="button" id="scCancel" class="btn">Отмена</button>
+        <input id="scTitle" type="text" data-i18n-placeholder="home.add_title" placeholder="Название" required />
+        <input id="scUrl" type="text" data-i18n-placeholder="home.add_url" placeholder="https://example.com" required />
+        <button type="submit" class="btn btn-primary" data-i18n="home.add">Добавить</button>
+        <button type="button" id="scCancel" class="btn" data-i18n="home.cancel">Отмена</button>
       </form>
-
-      <div id="defaultBrowserBar" hidden style="margin-top:20px;display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--border-hairline);background:var(--bg-surface);font-size:12.5px;color:var(--text-secondary);">
-        <span>Сделать Lumen браузером по умолчанию для сайтов, HTML и PDF</span>
-        <button type="button" id="ntMakeDefaultBtn" class="btn btn-sm btn-primary">Выбрать</button>
-        <button type="button" id="ntDismissDefaultBtn" class="btn btn-sm">Скрыть</button>
-      </div>
     </main>
 
-    <div class="home-corner">
-      <button type="button" id="bgTrigger" class="bg-trigger" title="Настройка фона и видеообоев">
+    <div class="home-footer">
+      <div id="defaultBrowserBar" class="default-pill" hidden>
+        <span data-i18n="home.default_prompt">Сделать Lumen браузером по умолчанию (сайты, HTML, PDF)</span>
+        <button type="button" id="ntMakeDefaultBtn" class="pill-btn primary" data-i18n="home.default_btn">Выбрать</button>
+        <button type="button" id="ntDismissDefaultBtn" class="pill-icon-btn" data-i18n-title="home.hide" title="Скрыть">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+        </button>
+      </div>
+
+      <button type="button" id="bgTrigger" class="bg-trigger" data-i18n-title="home.bg" title="Фон">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.8" cy="6.5" r="1.1"/><path d="M2.5 11.2l3.1-3 2.5 2.4 2-1.8 3.4 2.8" stroke-linecap="round"/></svg>
-        <span>Фон</span>
       </button>
     </div>
   </div>
 
   <div id="bgPanel" class="bg-panel" hidden>
     <div class="bg-panel-head">
-      <span>Оформление главного экрана</span>
-      <button type="button" id="bgClose" class="btn" style="height:24px;padding:0 8px;font-size:11.5px;">Закрыть</button>
+      <span data-i18n="home.bg_title">Фон новой вкладки</span>
+      <button type="button" id="bgClose" class="pill-icon-btn" data-i18n-title="home.bg_close" title="Закрыть">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+      </button>
     </div>
 
     <div class="bg-seg" role="tablist">
-      <button type="button" data-bg-mode="clean">Чистый</button>
-      <button type="button" data-bg-mode="ambient">Живой</button>
-      <button type="button" data-bg-mode="custom">Видео / Фото</button>
+      <button type="button" data-bg-mode="clean" data-i18n="home.bg_clean">Чистый</button>
+      <button type="button" data-bg-mode="ambient" data-i18n="home.bg_ambient">Живой</button>
+      <button type="button" data-bg-mode="custom" data-i18n="home.bg_custom">Видео / Фото</button>
     </div>
 
     <div class="bg-upload-row">
-      <label class="btn btn-primary" style="cursor:pointer;">
-        Загрузить MP4 / Фото
+      <label class="btn btn-primary" style="cursor:pointer;border:none;">
+        <span data-i18n="home.bg_upload">Загрузить файл</span>
         <input type="file" id="bgFileInput" accept=".mp4,.webm,.jpg,.jpeg,.png,.webp,.gif" hidden />
       </label>
-      <button type="button" id="bgClearBtn" class="btn" style="flex:0 0 auto;">Сброс</button>
+      <button type="button" id="bgClearBtn" class="btn" style="flex:0 0 auto;border:none;" data-i18n="home.bg_reset">Сброс</button>
+    </div>
+
+    <div class="bg-url-row">
+      <input id="bgUrlInput" class="bg-url-input" type="url" data-i18n-placeholder="home.bg_url_placeholder" placeholder="Ссылка на MP4 / WebM / фото..." />
+      <button type="button" id="bgUrlFetchBtn" class="btn btn-sm" style="border:none;flex-shrink:0;" data-i18n="home.bg_url_btn">Скачать в кэш</button>
     </div>
 
     <div class="bg-row">
-      <label for="bgDimRange">Затемнение</label>
+      <label for="bgDimRange" data-i18n="home.bg_dim">Затемнение</label>
       <input type="range" id="bgDimRange" min="0" max="80" step="5" value="40" />
     </div>
     <div class="bg-row">
-      <label for="bgBlurRange">Размытие</label>
+      <label for="bgBlurRange" data-i18n="home.bg_blur">Размытие</label>
       <input type="range" id="bgBlurRange" min="0" max="20" step="1" value="0" />
     </div>
     <div class="bg-row">
-      <span>Показывать часы</span>
+      <span data-i18n="home.bg_clock">Часы</span>
       <button type="button" id="clockToggle" class="switch on" role="switch" aria-checked="true"></button>
     </div>
-    <div id="bgStatus" class="bg-status">Видео и живой фон автоматически ставятся на паузу в фоне (0% нагрузки)</div>
+    <div id="bgStatus" class="bg-status" data-i18n="home.bg_hint">Видео кэшируется локально и ставится на паузу в фоне.</div>
   </div>
 
+  <script src="/shared/i18n.js"></script>
   <script src="/pages/pages.js"></script>
   <script src="/pages/newtab.js"></script>
 </body>

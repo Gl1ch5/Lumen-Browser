@@ -10,7 +10,7 @@ html, body {
   width: 100%;
   max-height: 100vh;
   background: var(--bg-overlay);
-  border: 1px solid var(--border-strong);
+  border: none;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -215,7 +215,7 @@ html, body {
   padding: 8px 10px;
   border-radius: var(--radius-btn);
   background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
+  border: none;
   display: flex;
   flex-direction: column;
   gap: 6px;

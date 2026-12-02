@@ -37,18 +37,18 @@ html, body {
   height: 36px;
   padding: 0 12px;
   border-radius: var(--radius-input);
-  border: 1px solid var(--border-hairline);
+  border: none;
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 13.5px;
   outline: none;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+  transition: box-shadow var(--transition-fast), background-color var(--transition-fast);
 }
 
 .search-input:focus,
 .text-input:focus,
 .select-input:focus {
-  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 
 .btn {
@@ -98,7 +98,7 @@ html, body {
 
 .card {
   background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
+  border: none;
   border-radius: var(--radius-card);
   overflow: hidden;
 }
@@ -317,7 +317,7 @@ html, body {
   padding: 3px;
   border-radius: var(--radius-btn);
   background: var(--bg-page);
-  border: 1px solid var(--border-hairline);
+  border: none;
   gap: 2px;
 }
 .segment button {

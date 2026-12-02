@@ -1,4 +1,4 @@
-"""Advanced downloads manager: live speed/ETA tracking, file type classification, and media/PDF preview helpers."""
+"""Advanced downloads manager: live speed/ETA tracking, accurate .NET enum state detection, and preview helpers."""
 
 from __future__ import annotations
 
@@ -89,6 +89,41 @@ def guess_download_mime(filepath: str) -> str:
     return ctype or "application/octet-stream"
 
 
+def parse_webview_download_state(op: Any) -> str:
+    """Accurately decode CoreWebView2DownloadState even when pythonnet stringifies enum as '0'/'1'/'2'."""
+    raw_state = getattr(op, "State", None)
+    # 1. Numeric enum value (CoreWebView2DownloadState: 0=InProgress, 1=Interrupted, 2=Completed)
+    num_val: int | None = None
+    try:
+        num_val = int(raw_state)
+    except Exception:
+        pass
+    if num_val == 2:
+        return "completed"
+    if num_val == 1:
+        can_resume = False
+        try:
+            can_resume = bool(op.CanResume)
+        except Exception:
+            pass
+        return "paused" if can_resume else "interrupted"
+    if num_val == 0:
+        return "in_progress"
+
+    # 2. String fallback
+    s = str(raw_state or "").strip().lower()
+    if "completed" in s or s == "2":
+        return "completed"
+    if "interrupted" in s or s == "1":
+        can_resume = False
+        try:
+            can_resume = bool(op.CanResume)
+        except Exception:
+            pass
+        return "paused" if can_resume else "interrupted"
+    return "in_progress"
+
+
 class DownloadsManager:
     """Tracks live download telemetry (speed, ETA, previewability) across all browser windows."""
 
@@ -123,6 +158,7 @@ class DownloadsManager:
             "last_bytes": 0,
             "speed_bps": 0.0,
             "eta_sec": None,
+            "_handlers": [],
         }
         with self._lock:
             self.active[dl_id] = entry
@@ -130,17 +166,31 @@ class DownloadsManager:
 
         self.storage.upsert_download(dl_id, url, filename, filepath, total, 0, "in_progress", now)
 
-        def _sync_state(sender: Any, args: Any) -> None:
+        def _sync_state(sender: Any = None, args: Any = None) -> None:
             try:
                 rec = int(op.BytesReceived or 0)
                 tot = int(op.TotalBytesToReceive or 0)
-                st_str = str(op.State).lower()
-                if "completed" in st_str:
-                    state = "completed"
-                elif "interrupted" in st_str:
-                    state = "paused" if bool(op.CanResume) else "interrupted"
-                else:
-                    state = "in_progress"
+                state = parse_webview_download_state(op)
+
+                # Refresh ResultFilePath in case WebView2 finalized or renamed it
+                final_path = filepath
+                final_name = filename
+                try:
+                    rp = str(op.ResultFilePath or "").strip()
+                    if rp:
+                        final_path = rp
+                        final_name = os.path.basename(rp) or filename
+                except Exception:
+                    pass
+
+                # Disk completion fallback: if bytes reached total and final file exists without .crdownload
+                if state == "in_progress" and tot > 0 and rec >= tot and final_path:
+                    if os.path.isfile(final_path) and not os.path.exists(final_path + ".crdownload"):
+                        try:
+                            if os.path.getsize(final_path) >= tot:
+                                state = "completed"
+                        except Exception:
+                            pass
 
                 ts = time.time()
                 with self._lock:
@@ -163,18 +213,101 @@ class DownloadsManager:
 
                     entry["received_bytes"] = rec
                     entry["total_bytes"] = tot
+                    entry["filepath"] = final_path
+                    entry["filename"] = final_name
                     entry["state"] = state
 
                 fin = ts if state != "in_progress" else None
-                self.storage.upsert_download(dl_id, url, filename, filepath, tot, rec, state, now, fin)
+                self.storage.upsert_download(dl_id, url, final_name, final_path, tot, rec, state, now, fin)
                 if on_update:
                     on_update()
             except Exception:
                 pass
 
+        # Keep strong reference to handler so Python GC never detaches CLR delegate
+        entry["_handlers"].append(_sync_state)
         op.BytesReceivedChanged += _sync_state
         op.StateChanged += _sync_state
+        # Run immediate sync in case tiny files already completed before subscription
+        _sync_state()
         return dl_id
+
+    def reconcile_stale_downloads(self) -> None:
+        """Fix any download rows stuck in 'in_progress' when the live op already finished or app restarted."""
+        rows = self.storage.get_downloads(60)
+        now = time.time()
+        for item in rows:
+            if item.get("state") != "in_progress":
+                continue
+            dl_id = str(item.get("id") or "")
+            fpath = str(item.get("filepath") or "")
+            with self._lock:
+                live = self.active.get(dl_id)
+
+            if live is not None:
+                op = live.get("op")
+                if op is not None:
+                    live_state = parse_webview_download_state(op)
+                    if live_state != "in_progress":
+                        rec = int(getattr(op, "BytesReceived", item.get("received_bytes") or 0) or 0)
+                        tot = int(getattr(op, "TotalBytesToReceive", item.get("total_bytes") or 0) or 0)
+                        with self._lock:
+                            live["state"] = live_state
+                            live["received_bytes"] = rec
+                            live["total_bytes"] = tot
+                            live["speed_bps"] = 0.0
+                            live["eta_sec"] = None
+                        self.storage.upsert_download(
+                            dl_id,
+                            str(item.get("url") or ""),
+                            str(item.get("filename") or ""),
+                            fpath,
+                            tot,
+                            rec,
+                            live_state,
+                            float(item.get("started_at") or now),
+                            now,
+                        )
+                        continue
+            # Not active or live op is stale: check disk directly
+            if fpath and os.path.isfile(fpath) and not os.path.exists(fpath + ".crdownload"):
+                try:
+                    fsize = os.path.getsize(fpath)
+                except Exception:
+                    fsize = 0
+                tot = int(item.get("total_bytes") or 0)
+                if fsize > 0 and (tot == 0 or fsize >= tot or live is None):
+                    if live is not None:
+                        with self._lock:
+                            live["state"] = "completed"
+                            live["received_bytes"] = fsize
+                            live["total_bytes"] = max(tot, fsize)
+                            live["speed_bps"] = 0.0
+                            live["eta_sec"] = None
+                    self.storage.upsert_download(
+                        dl_id,
+                        str(item.get("url") or ""),
+                        str(item.get("filename") or ""),
+                        fpath,
+                        max(tot, fsize),
+                        fsize,
+                        "completed",
+                        float(item.get("started_at") or now),
+                        now,
+                    )
+            elif live is None:
+                # App restarted while download was incomplete and file doesn't exist
+                self.storage.upsert_download(
+                    dl_id,
+                    str(item.get("url") or ""),
+                    str(item.get("filename") or ""),
+                    fpath,
+                    int(item.get("total_bytes") or 0),
+                    int(item.get("received_bytes") or 0),
+                    "interrupted",
+                    float(item.get("started_at") or now),
+                    now,
+                )
 
     def get_summary_state(self) -> dict[str, Any]:
         with self._lock:
@@ -191,6 +324,7 @@ class DownloadsManager:
         }
 
     def list_enriched(self, limit: int = 150, kind: str = "", query: str = "") -> list[dict[str, Any]]:
+        self.reconcile_stale_downloads()
         raw = self.storage.get_downloads(limit)
         q = str(query or "").strip().lower()
         k_filter = str(kind or "").strip().lower()

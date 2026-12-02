@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(7, 0, 0, 0),
-    prodvers=(7, 0, 0, 0),
+    filevers=(7, 0, 1, 0),
+    prodvers=(7, 0, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,11 +18,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Gl1ch5'),
             StringStruct('FileDescription', 'Lumen Browser Setup'),
-            StringStruct('FileVersion', '7.0.0.0'),
+            StringStruct('FileVersion', '7.0.1.0'),
             StringStruct('InternalName', 'LumenBrowserSetup'),
             StringStruct('OriginalFilename', 'LumenBrowserSetup.exe'),
             StringStruct('ProductName', 'Lumen Browser'),
-            StringStruct('ProductVersion', '7.0.0.0')
+            StringStruct('ProductVersion', '7.0.1.0')
           ]
         )
       ]

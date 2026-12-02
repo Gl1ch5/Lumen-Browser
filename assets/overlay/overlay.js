@@ -74,8 +74,18 @@
 
   function syncHeight(extra = 2) {
     requestAnimationFrame(() => {
-      const child = root.firstElementChild;
-      const contentH = child ? Math.ceil(child.getBoundingClientRect().height) + 2 : Math.ceil(root.scrollHeight);
+      let contentH = 0;
+      if (root.children.length === 1) {
+        contentH = Math.ceil(root.firstElementChild.getBoundingClientRect().height) + 2;
+      } else if (root.children.length > 1) {
+        let sum = 0;
+        for (const ch of root.children) {
+          sum += ch.getBoundingClientRect().height;
+        }
+        contentH = Math.ceil(sum) + 4;
+      } else {
+        contentH = Math.ceil(root.scrollHeight);
+      }
       const h = Math.max(40, contentH + extra);
       send({ action: 'resize', height: h });
     });
@@ -99,51 +109,48 @@
   // ---- 1. Browser Menu ----
   function renderMenu(data) {
     const I = (name) => window.LumenIcons.get(name, theme);
+    const t = (k, f) => (window.LumenI18n ? window.LumenI18n.t(k, f) : (f || k));
     const zoom = data.zoom || 100;
     const tel = data.telemetry || {};
-    const px = data.proxy || {};
     const themeLabel = theme === 'fluent' ? 'Fluent UI' : theme === 'oneui' ? 'One UI' : 'macOS';
-    const modeLabel = colorMode === 'dark' ? 'Dark' : 'Light';
-    const adaptiveLabel = data.adaptive !== false ? 'On' : 'Off';
-    const adLabel = data.adblock ? 'On' : 'Off';
-    const pxLabel = px.enabled && px.configured ? `On (${String(px.type || 'socks5').toUpperCase()})` : 'Off';
+    const modeLabel = colorMode === 'dark' ? t('menu.dark', 'Тёмная') : t('menu.light', 'Светлая');
     const updBtn = data.updateAvailable
-      ? `<button class="menu-item" data-cmd="updates"><span class="menu-icon">${I('download')}</span><span class="menu-label">Update available (v${escHtml(data.latestVersion || '')})</span><span class="menu-sub">Install</span></button><div class="menu-sep"></div>`
+      ? `<button class="menu-item" data-cmd="updates"><span class="menu-icon">${I('download')}</span><span class="menu-label">${escHtml(t('menu.update', 'Доступно обновление'))} (v${escHtml(data.latestVersion || '')})</span><span class="menu-sub">${escHtml(t('menu.install', 'Установить'))}</span></button><div class="menu-sep"></div>`
       : '';
     root.innerHTML = `
       <div class="menu-list">
         ${updBtn}
-        <button class="menu-item" data-cmd="new_tab"><span class="menu-icon">${I('plus')}</span><span class="menu-label">New Tab</span><span class="menu-sub">Ctrl+T</span></button>
-        <button class="menu-item" data-cmd="new_window"><span class="menu-icon">${I('theme')}</span><span class="menu-label">New Window</span><span class="menu-sub">Ctrl+N</span></button>
-        <button class="menu-item" data-cmd="new_private_tab"><span class="menu-icon">${I('private')}</span><span class="menu-label">New Private Tab</span><span class="menu-sub">Ctrl+Shift+N</span></button>
+        <button class="menu-item" data-cmd="new_tab"><span class="menu-icon">${I('plus')}</span><span class="menu-label">${escHtml(t('menu.new_tab', 'Новая вкладка'))}</span><span class="menu-sub">Ctrl+T</span></button>
+        <button class="menu-item" data-cmd="new_window"><span class="menu-icon">${I('theme')}</span><span class="menu-label">${escHtml(t('menu.new_window', 'Новое окно'))}</span><span class="menu-sub">Ctrl+N</span></button>
+        <button class="menu-item" data-cmd="new_private_tab"><span class="menu-icon">${I('private')}</span><span class="menu-label">${escHtml(t('menu.new_private', 'Приватная вкладка'))}</span><span class="menu-sub">Ctrl+Shift+N</span></button>
         <div class="menu-sep"></div>
-        <button class="menu-item" data-cmd="history"><span class="menu-icon">${I('history')}</span><span class="menu-label">History</span><span class="menu-sub">Ctrl+H</span></button>
-        <button class="menu-item" data-cmd="bookmarks"><span class="menu-icon">${I('star')}</span><span class="menu-label">Bookmarks</span><span class="menu-sub">Ctrl+B</span></button>
-        <button class="menu-item" data-cmd="downloads"><span class="menu-icon">${I('download')}</span><span class="menu-label">Downloads</span><span class="menu-sub">Ctrl+J</span></button>
-        <button class="menu-item" data-cmd="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">Passwords</span><span class="menu-sub">Ctrl+Shift+P</span></button>
-        <button class="menu-item" data-cmd="reading_list"><span class="menu-icon">${I('folder')}</span><span class="menu-label">Reading List</span></button>
-        <button class="menu-item" data-cmd="tab_search"><span class="menu-icon">${I('search')}</span><span class="menu-label">Search Tabs</span><span class="menu-sub">Ctrl+Shift+A</span></button>
+        <button class="menu-item" data-cmd="history"><span class="menu-icon">${I('history')}</span><span class="menu-label">${escHtml(t('menu.history', 'История'))}</span><span class="menu-sub">Ctrl+H</span></button>
+        <button class="menu-item" data-cmd="bookmarks"><span class="menu-icon">${I('star')}</span><span class="menu-label">${escHtml(t('menu.bookmarks', 'Закладки'))}</span><span class="menu-sub">Ctrl+B</span></button>
+        <button class="menu-item" data-cmd="downloads"><span class="menu-icon">${I('download')}</span><span class="menu-label">${escHtml(t('menu.downloads', 'Загрузки'))}</span><span class="menu-sub">Ctrl+J</span></button>
+        <button class="menu-item" data-cmd="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">${escHtml(t('menu.passwords', 'Пароли'))}</span><span class="menu-sub">Ctrl+Shift+P</span></button>
+        <button class="menu-item" data-cmd="reading_list"><span class="menu-icon">${I('folder')}</span><span class="menu-label">${escHtml(t('menu.reading', 'Список для чтения'))}</span></button>
+        <button class="menu-item" data-cmd="tab_search"><span class="menu-icon">${I('search')}</span><span class="menu-label">${escHtml(t('menu.tab_search', 'Поиск вкладок'))}</span><span class="menu-sub">Ctrl+Shift+A</span></button>
         <div class="menu-sep"></div>
         <div class="zoom-row">
-          <span>Zoom</span>
+          <span>${escHtml(t('menu.zoom', 'Масштаб'))}</span>
           <div class="zoom-controls">
             <button class="mini-btn" data-cmd="zoom_out">-</button>
             <button class="mini-btn" data-cmd="zoom_reset" id="menuZoomVal">${zoom}%</button>
             <button class="mini-btn" data-cmd="zoom_in">+</button>
           </div>
         </div>
-        <button class="menu-item" data-cmd="find"><span class="menu-icon">${I('search')}</span><span class="menu-label">Find in Page</span><span class="menu-sub">Ctrl+F</span></button>
-        <button class="menu-item" data-cmd="print"><span class="menu-icon">${I('folder')}</span><span class="menu-label">Print / Save PDF</span><span class="menu-sub">Ctrl+P</span></button>
-        <button class="menu-item" data-cmd="taskmanager"><span class="menu-icon">${I('shield')}</span><span class="menu-label">Task Manager</span><span class="menu-sub">Shift+Esc</span></button>
+        <button class="menu-item" data-cmd="find"><span class="menu-icon">${I('search')}</span><span class="menu-label">${escHtml(t('menu.find', 'Найти на странице'))}</span><span class="menu-sub">Ctrl+F</span></button>
+        <button class="menu-item" data-cmd="print"><span class="menu-icon">${I('folder')}</span><span class="menu-label">${escHtml(t('menu.print', 'Печать / PDF'))}</span><span class="menu-sub">Ctrl+P</span></button>
+        <button class="menu-item" data-cmd="taskmanager"><span class="menu-icon">${I('shield')}</span><span class="menu-label">${escHtml(t('menu.taskmanager', 'Диспетчер задач'))}</span><span class="menu-sub">Shift+Esc</span></button>
         <div class="menu-sep"></div>
-        <button class="menu-item" data-cmd="switch_theme"><span class="menu-icon">${I('theme')}</span><span class="menu-label">Style: ${themeLabel}</span><span class="menu-sub">Switch</span></button>
-        <button class="menu-item" data-cmd="switch_color_mode"><span class="menu-icon">${I('sun')}</span><span class="menu-label">Theme: ${modeLabel}</span><span class="menu-sub">Toggle</span></button>
+        <button class="menu-item" data-cmd="switch_theme"><span class="menu-icon">${I('theme')}</span><span class="menu-label">${escHtml(t('menu.style', 'Стиль'))}: ${themeLabel}</span><span class="menu-sub">${escHtml(t('menu.switch', 'Сменить'))}</span></button>
+        <button class="menu-item" data-cmd="switch_color_mode"><span class="menu-icon">${I('sun')}</span><span class="menu-label">${escHtml(t('menu.theme', 'Тема'))}: ${modeLabel}</span><span class="menu-sub">${escHtml(t('menu.toggle', 'Перекл.'))}</span></button>
         <div class="menu-sep"></div>
         <div class="ram-footer">
-          <span>RAM ${tel.total_mb || 0} MB (${tel.tabs_sleeping || 0} sleeping)</span>
-          <button class="mini-btn" data-cmd="free_memory">Free</button>
+          <span>RAM ${tel.total_mb || 0} MB</span>
+          <button class="mini-btn" data-cmd="free_memory">${escHtml(t('menu.ram_free', 'Сбросить'))}</button>
         </div>
-        <button class="menu-item" data-cmd="settings"><span class="menu-icon">${I('settings')}</span><span class="menu-label">Settings</span><span class="menu-sub">Ctrl+,</span></button>
+        <button class="menu-item" data-cmd="settings"><span class="menu-icon">${I('settings')}</span><span class="menu-label">${escHtml(t('menu.settings', 'Настройки'))}</span><span class="menu-sub">Ctrl+,</span></button>
       </div>
     `;
 
@@ -263,8 +270,9 @@
 
   // ---- 4. Downloads Quick Popover ----
   function renderDownloads(items) {
+    const t = (k, f) => (window.LumenI18n ? window.LumenI18n.t(k, f) : (f || k));
     const listHtml = !items || !items.length
-      ? '<div class="dl-empty">No recent downloads</div>'
+      ? `<div class="dl-empty">${escHtml(t('dl.empty', 'Загрузок пока нет'))}</div>`
       : items.slice(0, 6).map((d) => {
           const pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.received_bytes / d.total_bytes) * 100)) : (d.state === 'completed' ? 100 : 0);
           const speedTxt = d.state === 'in_progress' && d.speed_bps > 0
@@ -274,21 +282,21 @@
             ? fmtBytes(d.total_bytes || d.received_bytes)
             : d.state === 'in_progress'
               ? `${fmtBytes(d.received_bytes)}${d.total_bytes ? ' / ' + fmtBytes(d.total_bytes) : ''}${speedTxt}`
-              : d.state;
+              : d.state === 'paused' ? t('dl.paused', 'Пауза') : t('dl.interrupted', 'Прервано');
           const previewBtn = d.previewable
-            ? `<button class="mini-btn" data-dl="preview" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Preview</button>`
+            ? `<button class="mini-btn" data-dl="preview" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">${escHtml(t('dl.preview', 'Просмотр'))}</button>`
             : '';
           const actions = d.state === 'in_progress'
-            ? `<button class="mini-btn" data-dl="pause" data-id="${escHtml(d.id)}">Pause</button>
-               <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">Cancel</button>`
+            ? `<button class="mini-btn" data-dl="pause" data-id="${escHtml(d.id)}">${escHtml(t('dl.pause', 'Пауза'))}</button>
+               <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">${escHtml(t('dl.cancel', 'Отмена'))}</button>`
             : d.state === 'paused'
-              ? `<button class="mini-btn" data-dl="resume" data-id="${escHtml(d.id)}">Resume</button>
-                 <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">Cancel</button>`
+              ? `<button class="mini-btn" data-dl="resume" data-id="${escHtml(d.id)}">${escHtml(t('dl.resume', 'Продолжить'))}</button>
+                 <button class="mini-btn" data-dl="cancel" data-id="${escHtml(d.id)}">${escHtml(t('dl.cancel', 'Отмена'))}</button>`
               : d.state === 'interrupted'
-                ? `<button class="mini-btn" data-dl="retry" data-id="${escHtml(d.id)}" data-url="${escHtml(d.url || '')}">Retry</button>`
+                ? `<button class="mini-btn" data-dl="retry" data-id="${escHtml(d.id)}" data-url="${escHtml(d.url || '')}">${escHtml(t('dl.retry', 'Повторить'))}</button>`
                 : `${previewBtn}
-                   <button class="mini-btn" data-dl="open" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Open</button>
-                   <button class="mini-btn" data-dl="reveal" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">Folder</button>`;
+                   <button class="mini-btn" data-dl="open" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">${escHtml(t('dl.open', 'Открыть'))}</button>
+                   <button class="mini-btn" data-dl="reveal" data-id="${escHtml(d.id)}" data-path="${escHtml(d.filepath)}">${escHtml(t('dl.folder', 'Папка'))}</button>`;
           return `
             <div class="dl-item">
               <div class="dl-top">
@@ -302,14 +310,16 @@
         }).join('');
 
     root.innerHTML = `
-      <div class="dl-header">
-        <span>Downloads</span>
-        <div class="dl-head-actions">
-          <button class="dl-link" id="switchMenuFromDl">Menu</button>
-          <button class="dl-link" id="openAllDownloads">Show all</button>
+      <div class="dl-popover">
+        <div class="dl-header">
+          <span>${escHtml(t('dl.title', 'Загрузки'))}</span>
+          <div class="dl-head-actions">
+            <button class="dl-link" id="switchMenuFromDl">${escHtml(t('menu.settings', 'Меню') === 'Настройки' ? 'Меню' : 'Menu')}</button>
+            <button class="dl-link" id="openAllDownloads">${escHtml(t('dl.filter_all', 'Все'))}</button>
+          </div>
         </div>
+        <div class="dl-list">${listHtml}</div>
       </div>
-      <div class="dl-list">${listHtml}</div>
     `;
 
     document.getElementById('switchMenuFromDl').addEventListener('click', () => {
@@ -436,6 +446,7 @@
   // ---- 7. Tools & Built-in Extensions ----
   function renderTools(data) {
     const I = (name) => window.LumenIcons.get(name, theme);
+    const t = (k, f) => (window.LumenI18n ? window.LumenI18n.t(k, f) : (f || k));
     const px = data.proxy || {};
     const tel = data.telemetry || {};
     const pxOn = !!px.enabled && !!px.configured;
@@ -466,47 +477,47 @@
 
     root.innerHTML = `
       <div class="tools-popover">
-        ${toggleRow('toggle_adaptive', 'theme', 'Adaptive site tint', data.adaptive !== false)}
-        ${toggleRow('toggle_auto_dark', 'sleep', 'Auto-dark light sites', data.autoDark !== false)}
-        ${toggleRow('toggle_adaptive_font', 'settings', 'Use website font', !!data.adaptiveFont)}
+        ${toggleRow('toggle_adaptive', 'theme', t('tools.adaptive', 'Адаптивный цвет панели'), data.adaptive !== false)}
+        ${toggleRow('toggle_auto_dark', 'sleep', t('tools.auto_dark', 'Авто-тёмная для сайтов'), data.autoDark !== false)}
+        ${toggleRow('toggle_adaptive_font', 'settings', t('tools.site_font', 'Шрифт активного сайта'), !!data.adaptiveFont)}
         <div class="menu-sep"></div>
-        ${toggleRow('toggle_sponsorblock', 'audio', 'YouTube SponsorBlock', data.sponsorblock !== false)}
-        ${toggleRow('toggle_adblock', 'shield', 'Tracker blocker', !!data.adblock)}
-        ${toggleRow(px.configured ? 'toggle_proxy' : 'proxy_settings', 'proxy', 'Proxy', pxOn, pxSub)}
+        ${toggleRow('toggle_sponsorblock', 'audio', t('tools.sponsorblock', 'YouTube SponsorBlock'), data.sponsorblock !== false)}
+        ${toggleRow('toggle_adblock', 'shield', t('tools.adblock', 'Блокировка трекеров'), !!data.adblock)}
+        ${toggleRow(px.configured ? 'toggle_proxy' : 'proxy_settings', 'proxy', t('tools.proxy', 'Прокси'), pxOn, pxSub)}
         ${bypassRow}
         <div class="menu-sep"></div>
         <button class="menu-item" data-tool="extract_cookies" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('cookie')}</span>
-          <span class="menu-label">Cookie Extractor</span>
+          <span class="menu-label">${escHtml(t('tools.cookies', 'Cookie Extractor'))}</span>
           <span class="menu-sub">${isExt ? 'Inspect' : 'Site only'}</span>
         </button>
         <button class="menu-item" data-tool="unlock_copy" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('unlock')}</span>
-          <span class="menu-label">Unlock copy &amp; right-click</span>
+          <span class="menu-label">${escHtml(t('tools.unlock_copy', 'Разблокировать копирование'))}</span>
         </button>
         <button class="menu-item" data-tool="pip" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('pip')}</span>
-          <span class="menu-label">Picture-in-Picture</span>
+          <span class="menu-label">${escHtml(t('tools.pip', 'Картинка в картинке'))}</span>
         </button>
         <button class="menu-item" data-tool="reader_mode" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('folder')}</span>
-          <span class="menu-label">Reader Mode</span>
+          <span class="menu-label">${escHtml(t('tools.reader', 'Режим чтения'))}</span>
         </button>
         <button class="menu-item" data-tool="add_reading_list" ${isExt ? '' : 'disabled'}>
           <span class="menu-icon">${I('star')}</span>
-          <span class="menu-label">Save to Reading List</span>
+          <span class="menu-label">${escHtml(t('tools.save_reading', 'В список для чтения'))}</span>
         </button>
         <button class="menu-item" data-tool="screenshot">
           <span class="menu-icon">${I('image')}</span>
-          <span class="menu-label">Save Screenshot (PNG)</span>
+          <span class="menu-label">${escHtml(t('tools.screenshot', 'Скриншот страницы (PNG)'))}</span>
         </button>
         <div class="menu-sep"></div>
-        <button class="menu-item" data-tool="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">Password Manager</span></button>
-        <button class="menu-item" data-tool="devtools"><span class="menu-icon">${I('settings')}</span><span class="menu-label">Developer Tools</span><span class="menu-sub">F12</span></button>
-        <button class="menu-item" data-tool="proxy_settings"><span class="menu-icon">${I('proxy')}</span><span class="menu-label">Proxy settings</span></button>
+        <button class="menu-item" data-tool="passwords"><span class="menu-icon">${I('lock')}</span><span class="menu-label">${escHtml(t('tools.passwords', 'Менеджер паролей'))}</span></button>
+        <button class="menu-item" data-tool="devtools"><span class="menu-icon">${I('settings')}</span><span class="menu-label">${escHtml(t('tools.devtools', 'Инструменты разработчика'))}</span><span class="menu-sub">F12</span></button>
+        <button class="menu-item" data-tool="proxy_settings"><span class="menu-icon">${I('proxy')}</span><span class="menu-label">${escHtml(t('tools.proxy_settings', 'Настройки прокси'))}</span></button>
         <div class="ram-footer">
           <span>RAM ${tel.total_mb || 0} MB</span>
-          <button class="mini-btn" data-tool="free_memory">Free idle</button>
+          <button class="mini-btn" data-tool="free_memory">${escHtml(t('tools.free_idle', 'Освободить'))}</button>
         </div>
       </div>
     `;
@@ -722,6 +733,7 @@
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'open') {
+        if (msg.lang && window.LumenI18n) window.LumenI18n.setLang(msg.lang);
         applyTheme(msg.theme, msg.colorMode, msg.adaptiveTheme);
         applyModsCss(msg.modsCss);
         currentMode = msg.mode;

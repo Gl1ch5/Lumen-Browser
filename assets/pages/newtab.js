@@ -37,13 +37,23 @@
   const DAYS_RU = [
     'Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота',
   ];
+  const MONTHS_EN = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const DAYS_EN = [
+    'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+  ];
 
   function updateClock() {
     const d = new Date();
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
     els.clockTime.textContent = `${hh}:${mm}`;
-    els.clockDate.textContent = `${DAYS_RU[d.getDay()]}, ${d.getDate()} ${MONTHS_RU[d.getMonth()]}`;
+    const isEn = (window.LumenI18n && window.LumenI18n.getLang() === 'en');
+    els.clockDate.textContent = isEn
+      ? `${DAYS_EN[d.getDay()]}, ${MONTHS_EN[d.getMonth()]} ${d.getDate()}`
+      : `${DAYS_RU[d.getDay()]}, ${d.getDate()} ${MONTHS_RU[d.getMonth()]}`;
   }
   updateClock();
   setInterval(updateClock, 15000);
@@ -316,7 +326,7 @@
       const addTile = document.createElement('button');
       addTile.type = 'button';
       addTile.className = 'shortcut-tile';
-      addTile.innerHTML = `<div class="shortcut-icon">${PLUS_SVG}</div><div class="shortcut-label">Добавить</div>`;
+      addTile.innerHTML = `<div class="shortcut-icon">${PLUS_SVG}</div><div class="shortcut-label">${LumenPage.esc(LumenPage.t('home.add', 'Добавить'))}</div>`;
       addTile.addEventListener('click', () => {
         els.addForm.classList.add('open');
         els.scTitle.focus();
@@ -390,6 +400,37 @@
     els.bgFileInput.value = '';
   });
 
+  const bgUrlInput = document.getElementById('bgUrlInput');
+  const bgUrlFetchBtn = document.getElementById('bgUrlFetchBtn');
+  if (bgUrlFetchBtn && bgUrlInput) {
+    bgUrlFetchBtn.addEventListener('click', async () => {
+      const url = bgUrlInput.value.trim();
+      if (!url) return;
+      els.bgStatus.textContent = 'Скачивание и кэширование...';
+      bgUrlFetchBtn.disabled = true;
+      try {
+        const r = await fetch('/api/wallpaper/fetch_url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const d = await r.json();
+        if (d.ok) {
+          settings = d.settings || settings;
+          applyBackgroundUI();
+          els.bgStatus.textContent = d.cached ? 'Загружено из локального кэша.' : 'Скачано и сохранено в кэш.';
+          bgUrlInput.value = '';
+        } else {
+          els.bgStatus.textContent = d.error || 'Не удалось скачать видео.';
+        }
+      } catch (_) {
+        els.bgStatus.textContent = 'Ошибка загрузки по ссылке.';
+      } finally {
+        bgUrlFetchBtn.disabled = false;
+      }
+    });
+  }
+
   els.bgClearBtn.addEventListener('click', async () => {
     const r = await fetch('/api/wallpaper/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const d = await r.json();
@@ -419,6 +460,8 @@
   window.addEventListener('lumen-theme', (e) => {
     settings.theme = e.detail.theme;
     settings.color_mode = e.detail.colorMode;
+    if (e.detail.uiLang) settings.ui_lang = e.detail.uiLang;
+    updateClock();
     applyBackgroundUI();
   });
 

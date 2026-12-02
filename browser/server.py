@@ -27,6 +27,8 @@ from .chrome_parity.reader_mode import ReadingListManager
 from .chrome_parity.tab_search import get_task_manager_rows, search_open_and_closed_tabs
 from .extension_bridge import apply_extension_bundle_to_storage, prepare_permanent_extension_dir
 from .media.downloads_manager import DownloadsManager, guess_download_mime
+from .media.favicon_cache import FaviconCache
+from .media.wallpaper_cache import WallpaperCache
 from .mods import ModManager
 from .page_cache import CompressedPageCache
 from .settings_agent import AgentResponseCache, fetch_available_models, stream_agent_chat
@@ -83,6 +85,8 @@ class LocalBrowserServer:
         self.assets_dir = Path(resource_path("assets")).resolve()
         self.wallpapers_dir = (get_data_dir() / "wallpapers").resolve()
         self.wallpapers_dir.mkdir(parents=True, exist_ok=True)
+        self.wallpaper_cache = WallpaperCache(self.wallpapers_dir)
+        self.favicon_cache = FaviconCache()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
@@ -440,6 +444,21 @@ class LocalBrowserServer:
                 elif path == "/api/wallpaper":
                     self._serve_wallpaper_file()
                     return
+                elif path == "/api/wallpaper/list":
+                    self._send_json({"items": parent.wallpaper_cache.list_cached()})
+                elif path == "/api/favicon":
+                    dom = (qs.get("domain") or qs.get("url") or [""])[0]
+                    data, ctype, _ = parent.favicon_cache.get_favicon(
+                        dom,
+                        local_proxy_url=parent._get_sync_proxy_url(),
+                    )
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "public, max-age=2592000, immutable")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 elif path == "/api/sync/status":
                     s = parent.storage.get_settings()
                     self._send_json(
@@ -700,6 +719,43 @@ class LocalBrowserServer:
                 elif path == "/api/agent/clear_cache":
                     AgentResponseCache().clear()
                     self._send_json({"ok": True})
+                elif path == "/api/wallpaper/fetch_url":
+                    url = str(body.get("url") or "").strip()
+                    res = parent.wallpaper_cache.fetch_and_cache_url(
+                        url,
+                        local_proxy_url=parent._get_sync_proxy_url(),
+                    )
+                    if not res.get("ok"):
+                        self._send_json(res, 400)
+                        return
+                    updated = parent.storage.update_settings(
+                        {
+                            "newtab_bg_mode": "custom",
+                            "newtab_bg_file": res["file"],
+                            "newtab_bg_kind": res["kind"],
+                        }
+                    )
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json({**res, "settings": updated})
+                elif path == "/api/wallpaper/select":
+                    fname = os.path.basename(str(body.get("file") or "").strip())
+                    target = (parent.wallpapers_dir / fname).resolve()
+                    if not fname or not target.is_file():
+                        self._send_json({"ok": False, "error": "Файл не найден"}, 404)
+                        return
+                    ext = target.suffix.lower()
+                    kind = "video" if ext in (".mp4", ".webm") else "image"
+                    updated = parent.storage.update_settings(
+                        {
+                            "newtab_bg_mode": "custom",
+                            "newtab_bg_file": fname,
+                            "newtab_bg_kind": kind,
+                        }
+                    )
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json({"ok": True, "file": fname, "kind": kind, "settings": updated})
                 elif path == "/api/wallpaper/clear":
                     for old in parent.wallpapers_dir.glob("custom_*"):
                         try:

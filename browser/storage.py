@@ -64,6 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "passwords_sync_enabled": True,
     "sync_vault_key_dpapi": "",
     "default_browser_prompt_dismissed": False,
+    "ui_lang": "ru",           # "ru" | "en" (extensible)
 }
 
 SEARCH_ENGINES: dict[str, str] = {

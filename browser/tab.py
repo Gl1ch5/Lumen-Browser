@@ -619,6 +619,7 @@ class BrowserTab:
                 "type": "theme",
                 "theme": self.app.settings.get("theme", "fluent"),
                 "color_mode": self.app.settings.get("color_mode", "dark"),
+                "ui_lang": self.app.settings.get("ui_lang", "ru"),
                 "modsCss": self.app.mod_manager.get_active_chrome_css(),
             }
             self.core.PostWebMessageAsJson(json.dumps(payload, ensure_ascii=False))

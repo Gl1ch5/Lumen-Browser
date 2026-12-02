@@ -87,7 +87,8 @@ def _run_capture_worker(out_dir: str) -> int:
             app.storage.upsert_download("dl_md", "https://github.com/Gl1ch5/Lumen-Browser/notes.md", note_dst.name, str(note_dst), note_dst.stat().st_size, note_dst.stat().st_size, "completed", now - 120, now - 119)
             app.storage.upsert_download("dl_setup", "https://github.com/Gl1ch5/Lumen-Browser/releases/download/v7.0.0/LumenBrowserSetup.exe", "LumenBrowserSetup.exe", str(demo_dir / "LumenBrowserSetup.exe"), 27990000, 27990000, "completed", now - 240, now - 230)
 
-            state = {"stage": 0, "t0": time.time()}
+            # Wait slightly on home so cached favicons finish first-time disk fetch before screenshot
+            state = {"stage": 0, "t0": time.time(), "home_wait": 0}
             timer = WinForms.Timer()
             timer.Interval = 950
 
@@ -108,6 +109,9 @@ def _run_capture_worker(out_dir: str) -> int:
                         return
 
                     if st == 1:
+                        if state["home_wait"] < 2:
+                            state["home_wait"] += 1
+                            return
                         capture("home", app.form)
                         app.open_or_focus_internal("passwords")
                         state["stage"] = 2

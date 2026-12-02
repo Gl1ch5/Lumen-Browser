@@ -38,7 +38,7 @@
       body: JSON.stringify(patch),
     });
     settings = await r.json();
-    LumenPage.applyTheme(settings.theme, settings.color_mode);
+    LumenPage.applyTheme(settings.theme, settings.color_mode, undefined, settings.ui_lang);
     syncUI();
   }
 
@@ -95,6 +95,7 @@
     $('searchSelect').value = settings.search_engine || 'google';
     $('homeSelect').value = settings.homepage_mode || 'newtab';
     $('startupSelect').value = settings.startup_mode || 'restore';
+    if ($('uiLangSelect')) $('uiLangSelect').value = settings.ui_lang || 'ru';
 
     $('proxyType').value = settings.proxy_type || 'socks5';
     $('proxyHost').value = settings.proxy_host || '';
@@ -126,6 +127,9 @@
   $('themeOneUI').addEventListener('click', () => save({ theme: 'oneui' }));
   $('modeDark').addEventListener('click', () => save({ color_mode: 'dark' }));
   $('modeLight').addEventListener('click', () => save({ color_mode: 'light' }));
+  if ($('uiLangSelect')) {
+    $('uiLangSelect').addEventListener('change', () => save({ ui_lang: $('uiLangSelect').value }));
+  }
   $('barHeightSelect').addEventListener('change', () => save({ bar_height_override: Number($('barHeightSelect').value) }));
   $('adaptiveSwitch').addEventListener('click', () => save({ adaptive_theme: !(settings.adaptive_theme !== false) }));
   $('autoDarkSwitch').addEventListener('click', () => save({ auto_dark_sites: !(settings.auto_dark_sites !== false) }));

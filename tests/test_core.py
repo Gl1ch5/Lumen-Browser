@@ -53,7 +53,10 @@ from browser.media.downloads_manager import (
     classify_download_kind,
     guess_download_mime,
     is_previewable_file,
+    parse_webview_download_state,
 )
+from browser.media.favicon_cache import FaviconCache
+from browser.media.wallpaper_cache import WallpaperCache
 from browser.system.single_instance import (
     SingleInstanceServer,
     parse_launch_argv,
@@ -708,11 +711,30 @@ def test_v7_systems() -> None:
         pm.close()
         pm2.close()
 
-        # 5. Downloads Manager + HTTP Range preview endpoint
+        # 5. Downloads Manager + numeric .NET enum decoding + HTTP Range preview endpoint
         assert classify_download_kind("report.pdf") == "pdf"
         assert classify_download_kind("clip.mp4") == "video"
         assert is_previewable_file("photo.webp") and not is_previewable_file("installer.exe")
         assert guess_download_mime("doc.pdf") == "application/pdf"
+
+        class _FakeOp:
+            def __init__(self, st, can_res=False):
+                self.State = st
+                self.CanResume = can_res
+        assert parse_webview_download_state(_FakeOp(0)) == "in_progress"
+        assert parse_webview_download_state(_FakeOp(1, True)) == "paused"
+        assert parse_webview_download_state(_FakeOp(1, False)) == "interrupted"
+        assert parse_webview_download_state(_FakeOp(2)) == "completed"
+        assert parse_webview_download_state(_FakeOp("CoreWebView2DownloadState.Completed")) == "completed"
+
+        # Favicon & Wallpaper local disk cache
+        fc = FaviconCache(td_path / "favs")
+        svg_bytes, svg_ct, _ = fc.get_favicon("example.com", allow_remote=False)
+        assert svg_ct == "image/svg+xml" and b"<svg" in svg_bytes
+        wc = WallpaperCache(td_path / "walls")
+        assert wc.list_cached() == []
+        bad_wp = wc.fetch_and_cache_url("not-a-url")
+        assert bad_wp["ok"] is False
 
         st = BrowserStorage(os.path.join(td, "dl.db"))
         dm = DownloadsManager(st)

@@ -1,4 +1,4 @@
-/* Shared internal page helper: live theme sync + API wrappers */
+/* Shared internal page helper: live theme + i18n sync + cached favicon helper + API wrappers */
 window.LumenPage = (() => {
   function applyModsCss(css) {
     const next = String(css || '');
@@ -15,11 +15,14 @@ window.LumenPage = (() => {
     el.textContent = next;
   }
 
-  function applyTheme(theme, colorMode, modsCss) {
+  function applyTheme(theme, colorMode, modsCss, uiLang) {
     document.documentElement.dataset.theme = theme || 'fluent';
     document.documentElement.dataset.mode = colorMode || 'dark';
     if (modsCss !== undefined) applyModsCss(modsCss);
-    window.dispatchEvent(new CustomEvent('lumen-theme', { detail: { theme, colorMode } }));
+    if (uiLang && window.LumenI18n) {
+      window.LumenI18n.setLang(uiLang);
+    }
+    window.dispatchEvent(new CustomEvent('lumen-theme', { detail: { theme, colorMode, uiLang } }));
   }
 
   async function initTheme() {
@@ -30,11 +33,11 @@ window.LumenPage = (() => {
       ]);
       const s = await sr.json();
       const m = mr && mr.ok ? await mr.json() : {};
-      applyTheme(s.theme, s.color_mode, m.chrome_css || '');
+      applyTheme(s.theme, s.color_mode, m.chrome_css || '', s.ui_lang || 'ru');
       return s;
     } catch (e) {
-      applyTheme('fluent', 'dark', '');
-      return { theme: 'fluent', color_mode: 'dark' };
+      applyTheme('fluent', 'dark', '', 'ru');
+      return { theme: 'fluent', color_mode: 'dark', ui_lang: 'ru' };
     }
   }
 
@@ -42,7 +45,7 @@ window.LumenPage = (() => {
     window.chrome.webview.addEventListener('message', (ev) => {
       const msg = ev.data;
       if (msg && msg.type === 'theme') {
-        applyTheme(msg.theme, msg.color_mode, msg.modsCss);
+        applyTheme(msg.theme, msg.color_mode, msg.modsCss, msg.ui_lang);
       }
     });
   }
@@ -69,9 +72,9 @@ window.LumenPage = (() => {
   }
 
   function faviconFor(url, explicitFav) {
-    if (explicitFav) return explicitFav;
+    if (explicitFav && explicitFav.startsWith('/')) return explicitFav;
     const host = domainOf(url);
-    return host ? `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}` : '';
+    return host ? `/api/favicon?domain=${encodeURIComponent(host)}` : '';
   }
 
   function fmtBytes(b) {
@@ -83,5 +86,9 @@ window.LumenPage = (() => {
     return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
   }
 
-  return { initTheme, applyTheme, action, esc, domainOf, faviconFor, fmtBytes };
+  function t(key, fallback) {
+    return window.LumenI18n ? window.LumenI18n.t(key, fallback) : (fallback || key);
+  }
+
+  return { initTheme, applyTheme, action, esc, domainOf, faviconFor, fmtBytes, t };
 })();

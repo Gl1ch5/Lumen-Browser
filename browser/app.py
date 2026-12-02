@@ -553,6 +553,7 @@ class BrowserApp:
             "type": "state",
             "theme": self.settings.get("theme", "fluent"),
             "colorMode": self.settings.get("color_mode", "dark"),
+            "lang": self.settings.get("ui_lang", "ru"),
             "windowActive": self._window_active,
             "maximized": self.form.WindowState == WinForms.FormWindowState.Maximized,
             "fullscreen": self.is_fullscreen,
@@ -876,9 +877,12 @@ class BrowserApp:
             t.sync_adblock_filter()
             if not adaptive_on and not font_on:
                 t.site_theme = None
-            if t.core is not None and not t.is_internal():
-                t.apply_auto_dark(resample_after=(t is self.active_tab))
-                t.apply_sponsorblock()
+            if t.core is not None:
+                if t.is_internal():
+                    t.notify_internal_theme()
+                else:
+                    t.apply_auto_dark(resample_after=(t is self.active_tab))
+                    t.apply_sponsorblock()
         if (adaptive_on or font_on) and self.active_tab and not self.active_tab.is_internal():
             self.active_tab.sample_site_theme(schedule_spa_retry=False)
         else:

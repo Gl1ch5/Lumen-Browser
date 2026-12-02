@@ -77,8 +77,12 @@ def _get_process_private_mb(pid: int) -> float:
         pmc = PROCESS_MEMORY_COUNTERS_EX()
         pmc.cb = ctypes.sizeof(pmc)
         if _psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
-            # PrivateUsage avoids double-counting shared read-only msedge.dll across subprocesses
-            return (pmc.PrivateUsage or pmc.WorkingSetSize) / (1024 * 1024)
+            # Approximate Private Working Set: never exceeds resident WorkingSetSize or private commit
+            ws = pmc.WorkingSetSize or 0
+            priv = pmc.PrivateUsage or 0
+            if ws and priv:
+                return min(ws, priv) / (1024 * 1024)
+            return (ws or priv) / (1024 * 1024)
     finally:
         _kernel32.CloseHandle(handle)
     return 0.0

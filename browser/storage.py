@@ -21,9 +21,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "search_engine": "google", # "google" | "duckduckgo" | "yandex" | "bing"
     "homepage_mode": "newtab", # "newtab" (Google Home) | "google_web"
     "startup_mode": "restore", # "restore" | "newtab"
-    "sleep_minutes": 3,        # 0 = off, else minutes before TrySuspendAsync
-    "discard_minutes": 15,     # 0 = off, else minutes before full WebView2 disposal
-    "max_active_tabs": 8,      # auto-suspend oldest beyond N live tabs
+    "sleep_minutes": 1,        # 0 = off, else minutes before TrySuspendAsync
+    "discard_minutes": 4,      # 0 = off, else minutes before full WebView2 disposal (0 MB)
+    "max_active_tabs": 4,      # auto-discard oldest beyond N live tabs
+    "ram_saver_mode": "aggressive",  # "aggressive" | "balanced" | "off"
+    "youtube_ram_diet": True,  # strip YouTube ambient blur, hover previews & telemetry bloat
+    "instant_cache_enabled": True,   # compressed disk theme & snapshot cache (seamless load)
+    "bar_height_override": 0,  # 0 = default (34px / 36px oneui), else 28..52 px
     "adblock_enabled": False,  # optional tracker/ad blocker
     "sponsorblock_enabled": True,  # built-in YouTube SponsorBlock
     "proxy_enabled": False,    # built-in proxy router on/off
@@ -45,6 +49,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sync_user": "",
     "sync_token": "",
     "sync_last_at": 0,
+    "newtab_bg_mode": "clean", # "clean" | "ambient" | "custom"
+    "newtab_bg_file": "",      # stored filename in data_dir/wallpapers/
+    "newtab_bg_kind": "",      # "video" | "image" | ""
+    "newtab_bg_dim": 40,       # 0..80 darkening overlay %
+    "newtab_bg_blur": 0,       # 0..24 px blur
+    "newtab_show_clock": True,
+    "ai_api_base": "https://api.openai.com/v1",
+    "ai_api_key": "",
+    "ai_model": "",
+    "ai_cache_enabled": True,
 }
 
 SEARCH_ENGINES: dict[str, str] = {

@@ -19,6 +19,7 @@ from Microsoft.Web.WebView2.WinForms import WebView2
 from .context_menu import attach_context_menu
 from .memory import is_blocked_tracker_url
 from .proxy import extract_host
+from .ram_optimizer import YOUTUBE_RAM_DIET_JS, is_youtube_bloat_url
 from .storage import shorten_display_url
 from .theme_utils import compute_adaptive_palette
 from .tools_features import (
@@ -358,6 +359,9 @@ class BrowserTab:
         self._disposed: bool = False
         self._adblock_hooked: bool = False
         self._spa_sample_gen: int = 0
+        self._silent_loading: bool = False
+        self._prepaint_dark_script_id: str | None = None
+
     @staticmethod
     def _default_title_for(url: str) -> str:
         if url.startswith("lumen://"):
@@ -396,7 +400,7 @@ class BrowserTab:
             "favicon": self.favicon,
             "pinned": self.pinned,
             "private": self.private,
-            "loading": self.is_loading,
+            "loading": self.is_loading and not self._silent_loading,
             "canGoBack": self.can_go_back,
             "canGoForward": self.can_go_forward,
             "playingAudio": self.is_playing_audio,
@@ -507,6 +511,7 @@ class BrowserTab:
         core.ProcessFailed += self._on_process_failed
         core.WebMessageReceived += self._on_web_message
         attach_context_menu(self)
+        self._install_early_dom_hook()
         self.app.flush_pending_cookies(core)
 
         # Register browser process PID for real RAM monitoring
@@ -573,11 +578,125 @@ class BrowserTab:
                 "type": "theme",
                 "theme": self.app.settings.get("theme", "fluent"),
                 "color_mode": self.app.settings.get("color_mode", "dark"),
+                "modsCss": self.app.mod_manager.get_active_chrome_css(),
             }
-            self.core.PostWebMessageAsJson(json.dumps(payload))
+            self.core.PostWebMessageAsJson(json.dumps(payload, ensure_ascii=False))
         except Exception:
             pass
 
+    def _install_early_dom_hook(self) -> None:
+        """Fire early DOMContentLoaded signal so auto-dark, site tint & YouTube diet apply before full load."""
+        if self.core is None or self._disposed:
+            return
+        early_js = r"""
+        (() => {
+          try {
+            if (!location.protocol.startsWith('http')) return;
+            const notify = () => {
+              try {
+                if (window.chrome && window.chrome.webview) {
+                  window.chrome.webview.postMessage({ __lumen: 'dom_ready', url: location.href });
+                }
+              } catch (_) {}
+            };
+            if (document.readyState === 'interactive' || document.readyState === 'complete') {
+              notify();
+            } else {
+              document.addEventListener('DOMContentLoaded', notify, { once: true });
+            }
+          } catch (_) {}
+        })();
+        """
+        try:
+            self.core.AddScriptToExecuteOnDocumentCreatedAsync(early_js)
+        except Exception:
+            pass
+
+    def _set_prepaint_dark_hint(self, enabled: bool) -> None:
+        """Install/remove a document-start dark-surface guard so cached light sites (Gmail) never flash white."""
+        if self.core is None or self._disposed:
+            return
+        if self._prepaint_dark_script_id:
+            try:
+                self.core.RemoveScriptToExecuteOnDocumentCreated(self._prepaint_dark_script_id)
+            except Exception:
+                pass
+            self._prepaint_dark_script_id = None
+        if not enabled:
+            return
+        prepaint_js = r"""
+        (() => {
+          try {
+            if (!location.protocol.startsWith('http')) return;
+            const STYLE_ID = 'lumen-autodark-style';
+            if (!document.getElementById(STYLE_ID)) {
+              const st = document.createElement('style');
+              st.id = STYLE_ID;
+              st.textContent = `
+                html[data-lumen-autodark="1"] { filter: invert(0.91) hue-rotate(180deg) contrast(0.96) !important; background-color: #161618 !important; }
+                html[data-lumen-autodark="1"] img, html[data-lumen-autodark="1"] video, html[data-lumen-autodark="1"] picture,
+                html[data-lumen-autodark="1"] canvas, html[data-lumen-autodark="1"] iframe, html[data-lumen-autodark="1"] [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+                html[data-lumen-autodark="1"] [style*="background-image"] img, html[data-lumen-autodark="1"] picture img { filter: none !important; }
+              `;
+              (document.head || document.documentElement).appendChild(st);
+            }
+            document.documentElement.setAttribute('data-lumen-autodark', '1');
+          } catch (_) {}
+        })();
+        """
+        try:
+            task = self.core.AddScriptToExecuteOnDocumentCreatedAsync(prepaint_js)
+
+            def _saved(t: Any) -> None:
+                try:
+                    if not self._disposed and not t.IsFaulted:
+                        self._prepaint_dark_script_id = str(t.Result or "")
+                except Exception:
+                    pass
+
+            task.ContinueWith(
+                Action[Task[String]](_saved),
+                TaskScheduler.FromCurrentSynchronizationContext(),
+            )
+        except Exception:
+            pass
+
+    def apply_youtube_ram_diet(self) -> None:
+        if self.core is None or self._disposed or self.is_internal():
+            return
+        if not self.app.settings.get("youtube_ram_diet", True):
+            return
+        host = extract_host(self.url)
+        if not (host == "youtube.com" or host.endswith(".youtube.com")):
+            return
+        try:
+            self.core.ExecuteScriptAsync(YOUTUBE_RAM_DIET_JS)
+        except Exception:
+            pass
+
+    def apply_page_mods(self) -> None:
+        if self.core is None or self._disposed or self.is_internal():
+            return
+        matched = self.app.mod_manager.get_matching_page_mods(self.url)
+        css_parts = [str(m.get("page_css") or "").strip() for m in matched if m.get("page_css")]
+        combined_css = "\n".join(css_parts)
+        js_inject = (
+            "(() => { try {"
+            " let el = document.getElementById('lumen-page-mods-style');"
+            f" const css = {json.dumps(combined_css)};"
+            " if (!css) { if (el) el.remove(); return; }"
+            " if (!el) { el = document.createElement('style'); el.id = 'lumen-page-mods-style'; (document.head || document.documentElement).appendChild(el); }"
+            " el.textContent = css;"
+            "} catch(e) {} })();"
+        )
+        try:
+            self.core.ExecuteScriptAsync(js_inject)
+            for m in matched:
+                pjs = str(m.get("page_js") or "").strip()
+                if pjs:
+                    self.core.ExecuteScriptAsync(f"(() => {{ try {{ {pjs} }} catch(e) {{}} }})();")
+        except Exception:
+            pass
     def apply_external_scrollbar(self) -> None:
         if self.core is None or self._disposed or self.is_internal():
             return
@@ -631,17 +750,32 @@ class BrowserTab:
             return
         enabled = bool(self.app.settings.get("auto_dark_sites", True)) and self.app.settings.get("color_mode", "dark") == "dark"
         script = AUTO_DARK_JS.replace("__ENABLE__", "true" if enabled else "false")
+        cur_url = self.url
         try:
             task = self.core.ExecuteScriptAsync(script)
-            if resample_after:
-                def _done(t: Any) -> None:
-                    if not self._disposed and not self.is_internal() and self.app.active_tab is self:
-                        self.sample_site_theme(schedule_spa_retry=False)
 
-                task.ContinueWith(
-                    Action[Task[String]](_done),
-                    TaskScheduler.FromCurrentSynchronizationContext(),
-                )
+            def _done(t: Any) -> None:
+                if self._disposed or self.is_internal():
+                    return
+                try:
+                    raw = json.loads(t.Result)
+                    res = json.loads(raw) if isinstance(raw, str) else raw
+                    if isinstance(res, dict) and self.app.settings.get("instant_cache_enabled", True) and not self.private:
+                        self.app.page_cache.save_cached_theme(
+                            cur_url,
+                            needs_auto_dark=bool(res.get("darkened", False)),
+                            base_theme=self.app.settings.get("theme", "fluent"),
+                            color_mode=self.app.settings.get("color_mode", "dark"),
+                        )
+                except Exception:
+                    pass
+                if resample_after and self.app.active_tab is self:
+                    self.sample_site_theme(schedule_spa_retry=False)
+
+            task.ContinueWith(
+                Action[Task[String]](_done),
+                TaskScheduler.FromCurrentSynchronizationContext(),
+            )
         except Exception:
             pass
 
@@ -659,6 +793,8 @@ class BrowserTab:
             return
 
         base_theme = self.app.settings.get("theme", "fluent")
+        color_mode = self.app.settings.get("color_mode", "dark")
+        cur_url = self.url
         try:
             task = self.core.ExecuteScriptAsync(SITE_THEME_SAMPLER_JS)
 
@@ -675,13 +811,20 @@ class BrowserTab:
                             acc = tuple(int(x) for x in acc_raw) if (isinstance(acc_raw, list) and len(acc_raw) == 3) else None
                             palette = compute_adaptive_palette(bg, acc, base_theme=base_theme)
                         else:
-                            palette = {"isDark": self.app.settings.get("color_mode", "dark") == "dark", "chromeRgb": None, "vars": {}}
+                            palette = {"isDark": color_mode == "dark", "chromeRgb": None, "vars": {}}
 
                         if want_font:
                             palette["fontFamily"] = str(data.get("fontFamily") or "").strip()
                             palette["fontLinks"] = list(data.get("fontLinks") or [])[:2]
                             palette["fontFaces"] = list(data.get("fontFaces") or [])[:4]
                         self.site_theme = palette
+                        if self.app.settings.get("instant_cache_enabled", True) and not self.private:
+                            self.app.page_cache.save_cached_theme(
+                                cur_url,
+                                site_theme=palette,
+                                base_theme=base_theme,
+                                color_mode=color_mode,
+                            )
                         if self.app.active_tab is self:
                             self.app.apply_active_site_theme()
                 except Exception:
@@ -745,7 +888,7 @@ class BrowserTab:
     def sync_adblock_filter(self) -> None:
         if self.core is None or self._disposed:
             return
-        enabled = bool(self.app.settings.get("adblock_enabled", False))
+        enabled = bool(self.app.settings.get("adblock_enabled", False)) or bool(self.app.settings.get("youtube_ram_diet", True))
         if enabled and not self._adblock_hooked:
             try:
                 self.core.AddWebResourceRequestedFilter(
@@ -754,7 +897,7 @@ class BrowserTab:
                 self.core.WebResourceRequested += self._on_web_resource_requested
                 self._adblock_hooked = True
             except Exception:
-                logger.exception("Failed enabling adblock filter")
+                logger.exception("Failed enabling resource filter")
         elif not enabled and self._adblock_hooked:
             try:
                 self.core.WebResourceRequested -= self._on_web_resource_requested
@@ -771,13 +914,17 @@ class BrowserTab:
             # Never block top-level document navigation
             if args.ResourceContext == WVCore.CoreWebView2WebResourceContext.Document:
                 return
-            if is_blocked_tracker_url(uri):
+            block = False
+            if self.app.settings.get("adblock_enabled", False) and is_blocked_tracker_url(uri):
+                block = True
+            elif self.app.settings.get("youtube_ram_diet", True) and is_youtube_bloat_url(uri):
+                block = True
+            if block:
                 args.Response = self.app.webview_env.CreateWebResourceResponse(
                     None, 204, "No Content", ""
                 )
         except Exception:
             pass
-
     # ---- Navigation & Controls ----
 
     def navigate(self, url: str) -> None:
@@ -1008,9 +1155,11 @@ class BrowserTab:
         except Exception:
             pass
 
-    def discard(self) -> bool:
+    def discard(self, allow_pinned: bool = False) -> bool:
         """Completely dispose the WebView2 instance of an idle background tab (0 MB renderer RAM)."""
-        if self._disposed or self.app.active_tab is self or self.pinned or self.is_playing_audio:
+        if self._disposed or self.app.active_tab is self or self.is_playing_audio:
+            return False
+        if self.pinned and not allow_pinned:
             return False
         if self.webview is None:
             self.is_discarded = True
@@ -1065,17 +1214,37 @@ class BrowserTab:
 
     def _on_nav_starting(self, sender: Any, args: Any) -> None:
         self.is_loading = True
+        self._silent_loading = False
         uri = str(args.Uri or "")
         if uri:
             self.url = self._map_physical_to_logical(uri)
         if self.is_internal():
             self.site_theme = None
+            self._set_prepaint_dark_hint(False)
             if self.app.active_tab is self:
                 self.app.apply_active_site_theme()
+        elif self.app.settings.get("instant_cache_enabled", True):
+            # 0ms instant theme & pre-paint auto-dark from compressed disk cache!
+            base_theme = self.app.settings.get("theme", "fluent")
+            color_mode = self.app.settings.get("color_mode", "dark")
+            cached = self.app.page_cache.get_cached_theme(self.url, base_theme=base_theme, color_mode=color_mode)
+            if cached:
+                if self.app.settings.get("adaptive_theme", True) and isinstance(cached.get("site_theme"), dict):
+                    self.site_theme = cached["site_theme"]
+                    if self.app.active_tab is self:
+                        self.app.apply_active_site_theme()
+                want_dark = bool(self.app.settings.get("auto_dark_sites", True)) and color_mode == "dark"
+                self._set_prepaint_dark_hint(want_dark and bool(cached.get("needs_auto_dark", False)))
+            else:
+                self._set_prepaint_dark_hint(False)
+            # Seamless zero-spinner navigation if URL has a fresh compressed snapshot on disk
+            if not self.private and self.app.page_cache.has_fresh_snapshot(self.url):
+                self._silent_loading = True
         self.app.emit_state()
 
     def _on_nav_completed(self, sender: Any, args: Any) -> None:
         self.is_loading = False
+        self._silent_loading = False
         if self.core is not None:
             try:
                 self.can_go_back = bool(self.core.CanGoBack)
@@ -1085,6 +1254,8 @@ class BrowserTab:
                     self.url = self._map_physical_to_logical(src)
                 if not self.private and not self.is_internal() and args.IsSuccess:
                     self.app.storage.add_history(self.url, self.title, self.favicon)
+                    if self.app.settings.get("instant_cache_enabled", True):
+                        self.app.page_cache.save_snapshot(self.url, self.title)
                 if self.is_internal():
                     self.site_theme = None
                     self.notify_internal_theme()
@@ -1094,12 +1265,13 @@ class BrowserTab:
                     self.apply_external_scrollbar()
                     self.apply_auto_dark(resample_after=True)
                     self.sample_site_theme(schedule_spa_retry=True)
+                    self.apply_youtube_ram_diet()
+                    self.apply_page_mods()
                     self.apply_sponsorblock()
                     maybe_auto_translate_tab(self)
             except Exception:
                 pass
         self.app.emit_state()
-
     def _on_source_changed(self, sender: Any, args: Any) -> None:
         if self.core is not None:
             try:
@@ -1233,6 +1405,14 @@ class BrowserTab:
             return
         if not isinstance(msg, dict):
             return
+        if msg.get("__lumen") == "dom_ready":
+            if not self.is_internal():
+                self.apply_external_scrollbar()
+                self.apply_auto_dark(resample_after=True)
+                self.sample_site_theme(schedule_spa_retry=False)
+                self.apply_youtube_ram_diet()
+                self.apply_page_mods()
+            return
         if msg.get("__lumen") == "translate":
             cmd = str(msg.get("cmd") or "")
             if cmd == "restore":
@@ -1245,7 +1425,6 @@ class BrowserTab:
                     self.app.apply_updated_settings(self.app.storage.update_settings({"translate_blacklist": new_bl}))
                     self.app.show_page_toast(f"{host} добавлен в исключения переводчика")
                 restore_tab_original(self)
-
     def _on_process_failed(self, sender: Any, args: Any) -> None:
         logger.warning("WebView2 process failed on tab %s; recovering", self.id)
         try:

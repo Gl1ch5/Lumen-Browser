@@ -1,19 +1,39 @@
 /* Shared internal page helper: live theme sync + API wrappers */
 window.LumenPage = (() => {
-  function applyTheme(theme, colorMode) {
+  function applyModsCss(css) {
+    const next = String(css || '');
+    let el = document.getElementById('lumen-ui-mods');
+    if (!next) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'lumen-ui-mods';
+      document.head.appendChild(el);
+    }
+    el.textContent = next;
+  }
+
+  function applyTheme(theme, colorMode, modsCss) {
     document.documentElement.dataset.theme = theme || 'fluent';
     document.documentElement.dataset.mode = colorMode || 'dark';
+    if (modsCss !== undefined) applyModsCss(modsCss);
     window.dispatchEvent(new CustomEvent('lumen-theme', { detail: { theme, colorMode } }));
   }
 
   async function initTheme() {
     try {
-      const r = await fetch('/api/settings');
-      const s = await r.json();
-      applyTheme(s.theme, s.color_mode);
+      const [sr, mr] = await Promise.all([
+        fetch('/api/settings'),
+        fetch('/api/mods').catch(() => null),
+      ]);
+      const s = await sr.json();
+      const m = mr && mr.ok ? await mr.json() : {};
+      applyTheme(s.theme, s.color_mode, m.chrome_css || '');
       return s;
     } catch (e) {
-      applyTheme('fluent', 'dark');
+      applyTheme('fluent', 'dark', '');
       return { theme: 'fluent', color_mode: 'dark' };
     }
   }
@@ -22,7 +42,7 @@ window.LumenPage = (() => {
     window.chrome.webview.addEventListener('message', (ev) => {
       const msg = ev.data;
       if (msg && msg.type === 'theme') {
-        applyTheme(msg.theme, msg.color_mode);
+        applyTheme(msg.theme, msg.color_mode, msg.modsCss);
       }
     });
   }

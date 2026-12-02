@@ -85,9 +85,9 @@
     const count = Math.max(1, unpinned.length);
 
     const barW = els.bar.clientWidth || window.innerWidth || 960;
-    const winCtrlW = state.theme === 'macos' ? 54 : state.theme === 'oneui' ? 84 : 112;
-    const fixedOverhead = 78 + 56 + winCtrlW + 52;
-    const reservedTabs = 32 + pinnedCount * 29;
+    const winCtrlW = state.theme === 'macos' ? 50 : state.theme === 'oneui' ? 82 : 110;
+    const fixedOverhead = 76 + 52 + winCtrlW + 32;
+    const reservedTabs = 30 + pinnedCount * 29;
     const basePillW = urlExpanded
       ? Math.min(480, Math.max(280, barW * 0.42))
       : Math.min(220, Math.max(140, barW * 0.19));
@@ -96,9 +96,9 @@
     const basePerTab = baseAvail / count;
 
     let urlMode = 'normal';
-    if (unpinned.length >= 11 || basePerTab < 75) {
+    if (unpinned.length >= 12 || basePerTab < 68) {
       urlMode = 'mini';
-    } else if (unpinned.length >= 6 || basePerTab < 115) {
+    } else if (unpinned.length >= 7 || basePerTab < 108) {
       urlMode = 'compact';
     }
 
@@ -120,9 +120,9 @@
     const effPerTab = effAvail / count;
 
     let density = 'normal';
-    if (effPerTab < 54) {
+    if (effPerTab < 38) {
       density = 'icon';
-    } else if (effPerTab < 96) {
+    } else if (effPerTab < 82) {
       density = 'compact';
     }
 
@@ -557,15 +557,36 @@
       document.documentElement.classList.remove('adaptive-active');
     }
   }
+  let _lastModsCss = '';
+  function applyModsCss(css) {
+    const next = String(css || '');
+    if (next === _lastModsCss) return;
+    _lastModsCss = next;
+    let el = document.getElementById('lumen-ui-mods');
+    if (!next) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'lumen-ui-mods';
+      document.head.appendChild(el);
+    }
+    el.textContent = next;
+  }
+
   // ---- Render Full State ----
   function renderState() {
     document.documentElement.dataset.theme = state.theme;
     document.documentElement.dataset.mode = state.colorMode;
+    if (state.barHeight && Number(state.barHeight) >= 28) {
+      document.documentElement.style.setProperty('--bar-height', `${Number(state.barHeight)}px`);
+    }
     applyAdaptiveVars(state.adaptiveTheme);
+    applyModsCss(state.modsCss);
     els.bar.classList.toggle('window-inactive', !state.windowActive);
     refreshStaticIcons();
     renderTabs();
-
     const active = getActiveTab();
     els.btnBack.disabled = !(active && active.canGoBack);
     els.btnForward.disabled = !(active && active.canGoForward);

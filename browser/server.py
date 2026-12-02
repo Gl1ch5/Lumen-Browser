@@ -13,7 +13,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, quote_plus, urlparse
 import urllib.request
 
-from .paths import resource_path
+from .paths import get_data_dir, resource_path
 from .proxy import (
     LocalProxyRouter,
     add_host_to_blacklist,
@@ -23,6 +23,9 @@ from .proxy import (
 )
 from .chrome_import import import_from_chrome, inspect_chrome_profiles, parse_cookies_file_content
 from .extension_bridge import apply_extension_bundle_to_storage, prepare_permanent_extension_dir
+from .mods import ModManager
+from .page_cache import CompressedPageCache
+from .settings_agent import AgentResponseCache, fetch_available_models, stream_agent_chat
 from .storage import BrowserStorage, normalize_input_to_url
 from .sync_client import sync_login, sync_logout, sync_pull_and_merge, sync_push, sync_register
 from .translator import add_host_to_translate_blacklist, is_translate_blocked, remove_host_from_translate_blacklist
@@ -42,16 +45,21 @@ class LocalBrowserServer:
         on_action: Callable[[str, dict[str, Any]], Any] | None = None,
         get_telemetry: Callable[[], dict[str, Any]] | None = None,
         proxy_router: LocalProxyRouter | None = None,
+        page_cache: CompressedPageCache | None = None,
+        mod_manager: ModManager | None = None,
     ):
         self.storage = storage
         self.on_action = on_action
         self.get_telemetry = get_telemetry
         self.proxy_router = proxy_router
+        self.page_cache = page_cache
+        self.mod_manager = mod_manager
         self.assets_dir = Path(resource_path("assets")).resolve()
+        self.wallpapers_dir = (get_data_dir() / "wallpapers").resolve()
+        self.wallpapers_dir.mkdir(parents=True, exist_ok=True)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
-
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
@@ -127,8 +135,142 @@ class LocalBrowserServer:
 
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
+                if parsed.path == "/api/wallpaper/upload":
+                    self._handle_wallpaper_upload()
+                    return
+                if parsed.path == "/api/agent/chat_stream":
+                    self._handle_agent_stream(self._read_json())
+                    return
                 self._handle_api_post(parsed.path, self._read_json())
 
+            def _serve_wallpaper_file(self) -> None:
+                s = parent.storage.get_settings()
+                fname = str(s.get("newtab_bg_file") or "").strip()
+                if not fname:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                target = (parent.wallpapers_dir / os.path.basename(fname)).resolve()
+                try:
+                    target.relative_to(parent.wallpapers_dir)
+                except ValueError:
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
+                if not target.is_file():
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                total = target.stat().st_size
+                ctype, _ = mimetypes.guess_type(str(target))
+                if not ctype:
+                    ext = target.suffix.lower()
+                    ctype = "video/mp4" if ext == ".mp4" else "video/webm" if ext == ".webm" else "application/octet-stream"
+                rng = str(self.headers.get("Range") or "").strip()
+                start, end = 0, total - 1
+                partial = False
+                if rng.startswith("bytes="):
+                    try:
+                        spec = rng[6:].split(",", 1)[0].strip()
+                        a, b = spec.split("-", 1)
+                        if a:
+                            start = max(0, min(total - 1, int(a)))
+                        if b:
+                            end = max(start, min(total - 1, int(b)))
+                        partial = True
+                    except Exception:
+                        start, end, partial = 0, total - 1, False
+                length = max(0, end - start + 1)
+                self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(length))
+                if partial:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                try:
+                    with open(target, "rb") as fh:
+                        fh.seek(start)
+                        left = length
+                        while left > 0:
+                            chunk = fh.read(min(65536, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                except Exception:
+                    pass
+
+            def _handle_wallpaper_upload(self) -> None:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except Exception:
+                    length = 0
+                if length <= 0 or length > 120 * 1024 * 1024:
+                    self._send_json({"ok": False, "error": "Файл слишком большой (лимит 120 МБ) или пустой"}, 400)
+                    return
+                orig_name = str(self.headers.get("X-Filename") or "wallpaper.mp4").strip()
+                ext = Path(orig_name).suffix.lower()
+                if ext not in (".mp4", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".gif"):
+                    self._send_json({"ok": False, "error": "Поддерживаются mp4, webm, jpg, png, webp, gif"}, 400)
+                    return
+                kind = "video" if ext in (".mp4", ".webm") else "image"
+                for old in parent.wallpapers_dir.glob("custom_*"):
+                    try:
+                        old.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                fname = f"custom_{int(os.getpid())}_{ext.lstrip('.')}{ext}"
+                out_path = parent.wallpapers_dir / fname
+                try:
+                    left = length
+                    with open(out_path, "wb") as fh:
+                        while left > 0:
+                            chunk = self.rfile.read(min(65536, left))
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            left -= len(chunk)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 500)
+                    return
+                updated = parent.storage.update_settings(
+                    {"newtab_bg_mode": "custom", "newtab_bg_file": fname, "newtab_bg_kind": kind}
+                )
+                if parent.on_action:
+                    parent.on_action("settings_updated", updated)
+                self._send_json({"ok": True, "kind": kind, "file": fname, "settings": updated})
+
+            def _handle_agent_stream(self, body: dict[str, Any]) -> None:
+                prompt = str(body.get("prompt") or "").strip()
+                if not prompt:
+                    self._send_json({"ok": False, "error": "empty_prompt"}, 400)
+                    return
+                use_cache = bool(body.get("use_cache", parent.storage.get_settings().get("ai_cache_enabled", True)))
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                mods = parent.mod_manager or ModManager()
+                proxy_url = parent._get_sync_proxy_url()
+                try:
+                    for ev in stream_agent_chat(
+                        prompt,
+                        parent.storage,
+                        mods,
+                        on_action=parent.on_action,
+                        local_proxy_url=proxy_url,
+                        use_cache=use_cache,
+                    ):
+                        line = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8")
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                except Exception as exc:
+                    try:
+                        err = f"data: {json.dumps({'type': 'error', 'error': str(exc)}, ensure_ascii=False)}\n\n".encode("utf-8")
+                        self.wfile.write(err)
+                        self.wfile.flush()
+                    except Exception:
+                        pass
             def do_DELETE(self) -> None:
                 parsed = urlparse(self.path)
                 self._handle_api_delete(parsed.path)
@@ -175,6 +317,15 @@ class LocalBrowserServer:
                             "path": str(ext_dir) if ext_dir else "",
                         }
                     )
+                elif path == "/api/cache/stats":
+                    stats = parent.page_cache.get_stats() if parent.page_cache else {"themes_count": 0, "snapshots_count": 0, "compressed_mb": 0, "raw_mb": 0, "saved_pct": 0}
+                    self._send_json(stats)
+                elif path == "/api/mods":
+                    mods_list = parent.mod_manager.list_mods() if parent.mod_manager else []
+                    self._send_json({"items": mods_list, "chrome_css": parent.mod_manager.get_active_chrome_css() if parent.mod_manager else ""})
+                elif path == "/api/wallpaper":
+                    self._serve_wallpaper_file()
+                    return
                 elif path == "/api/sync/status":
                     s = parent.storage.get_settings()
                     self._send_json(
@@ -383,6 +534,48 @@ class LocalBrowserServer:
                     if parent.on_action:
                         parent.on_action("settings_updated", updated)
                     self._send_json({"ok": True, "host": host, "blocked": bool(blocked), "settings": updated})
+                elif path == "/api/cache/clear":
+                    if parent.page_cache:
+                        parent.page_cache.clear()
+                    self._send_json({"ok": True})
+                elif path == "/api/mods":
+                    if not parent.mod_manager:
+                        self._send_json({"ok": False, "error": "mods_unavailable"}, 500)
+                        return
+                    saved = parent.mod_manager.upsert_mod(body)
+                    if parent.on_action:
+                        parent.on_action("mods_changed", {})
+                    self._send_json({"ok": True, "mod": saved, "items": parent.mod_manager.list_mods()})
+                elif path == "/api/mods/toggle":
+                    if not parent.mod_manager:
+                        self._send_json({"ok": False, "error": "mods_unavailable"}, 500)
+                        return
+                    res = parent.mod_manager.toggle_mod(str(body.get("id") or ""), body.get("enabled"))
+                    if res is None:
+                        self._send_json({"ok": False, "error": "not_found"}, 404)
+                        return
+                    if parent.on_action:
+                        parent.on_action("mods_changed", {})
+                    self._send_json({"ok": True, "mod": res, "items": parent.mod_manager.list_mods()})
+                elif path == "/api/agent/models":
+                    s = parent.storage.get_settings()
+                    base = str(body.get("api_base") if "api_base" in body else s.get("ai_api_base", ""))
+                    key = str(body.get("api_key") if "api_key" in body else s.get("ai_api_key", ""))
+                    res = fetch_available_models(base, key, local_proxy_url=parent._get_sync_proxy_url())
+                    self._send_json(res)
+                elif path == "/api/agent/clear_cache":
+                    AgentResponseCache().clear()
+                    self._send_json({"ok": True})
+                elif path == "/api/wallpaper/clear":
+                    for old in parent.wallpapers_dir.glob("custom_*"):
+                        try:
+                            old.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                    updated = parent.storage.update_settings({"newtab_bg_mode": "clean", "newtab_bg_file": "", "newtab_bg_kind": ""})
+                    if parent.on_action:
+                        parent.on_action("settings_updated", updated)
+                    self._send_json({"ok": True, "settings": updated})
                 elif path == "/api/action":
                     act = str(body.get("action", "")).strip()
                     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
@@ -416,8 +609,13 @@ class LocalBrowserServer:
                         parent.storage.delete_download(item_id)
                         self._send_json({"ok": True})
                         return
+                    if res == "mods" and parent.mod_manager:
+                        ok = parent.mod_manager.delete_mod(item_id)
+                        if ok and parent.on_action:
+                            parent.on_action("mods_changed", {})
+                        self._send_json({"ok": ok})
+                        return
                 self._send_json({"error": "not_found"}, 404)
-
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
         self.port = self._server.server_address[1]

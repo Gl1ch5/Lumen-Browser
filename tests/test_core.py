@@ -35,6 +35,10 @@ from browser.tools_features import (
 )
 from browser.chrome_import import parse_cookies_file_content
 from browser.extension_bridge import ExtensionBridgeServer, is_allowed_extension_origin
+from browser.mods import ModManager
+from browser.page_cache import CompressedPageCache
+from browser.ram_optimizer import get_low_ram_chromium_args, is_youtube_bloat_url
+from browser.settings_agent import AgentResponseCache, apply_agent_plan, extract_action_block, stream_agent_chat
 from browser.sync_client import export_sync_payload, merge_sync_payload
 from browser.translator import (
     add_host_to_translate_blacklist,
@@ -555,6 +559,56 @@ def test_extension_bridge() -> None:
             st.close()
 
 
+def test_ram_cache_mods_and_agent() -> None:
+    # 1. RAM optimizer rules
+    assert is_youtube_bloat_url("https://www.youtube.com/api/stats/qoe?v=123")
+    assert is_youtube_bloat_url("https://www.youtube.com/youtubei/v1/log_event")
+    assert not is_youtube_bloat_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    args = get_low_ram_chromium_args({"ram_saver_mode": "aggressive"})
+    assert any("max-old-space-size=256" in a for a in args)
+    assert any("BackForwardCache" in a for a in args)
+
+    with tempfile.TemporaryDirectory() as td:
+        # 2. Compressed disk cache (themes + snapshots)
+        pc = CompressedPageCache(Path(td) / "pc")
+        pc.save_cached_theme("https://mail.google.com/mail/u/0/", site_theme={"isDark": True, "chromeRgb": [20, 20, 22]}, needs_auto_dark=True, base_theme="fluent", color_mode="dark")
+        hit = pc.get_cached_theme("https://mail.google.com/inbox", base_theme="fluent", color_mode="dark")
+        assert hit is not None and hit["needs_auto_dark"] is True and hit["site_theme"]["chromeRgb"] == [20, 20, 22]
+        assert pc.save_snapshot("https://github.com/Gl1ch5", "Gl1ch5", "hello " * 200)
+        assert pc.has_fresh_snapshot("https://github.com/Gl1ch5")
+        stats = pc.get_stats()
+        assert stats["themes_count"] == 1 and stats["snapshots_count"] == 1
+        pc.flush(force=True)
+        pc2 = CompressedPageCache(Path(td) / "pc")
+        assert pc2.get_cached_theme("mail.google.com", base_theme="fluent", color_mode="dark") is not None
+
+        # 3. Native in-process Mods engine
+        mm = ModManager(Path(td) / "mods")
+        assert len(mm.list_mods()) >= 4
+        mm.toggle_mod("oled-pure-black", True)
+        assert "#000000" in mm.get_active_chrome_css()
+        mm.upsert_mod({"name": "YT Clean Test", "scope": "page", "match": ["*://*.youtube.com/*"], "page_css": ".ad{display:none}"})
+        assert len(mm.get_matching_page_mods("https://www.youtube.com/watch?v=1")) >= 1
+
+        # 4. AI Settings Agent (action extraction, offline stream, live execution, response cache)
+        st = BrowserStorage(os.path.join(td, "agent.db"))
+        reply, plan = extract_action_block('Готово.\n<lumen_actions>{"settings_patch":{"bar_height_override":42}}</lumen_actions>')
+        assert reply == "Готово." and plan["settings_patch"]["bar_height_override"] == 42
+        apply_agent_plan(plan, st, mm)
+        assert st.get_settings()["bar_height_override"] == 42
+
+        events = list(stream_agent_chat("Создай фиолетовую тему и увеличь верхнюю панель до 40", st, mm))
+        assert any(e["type"] == "token" for e in events)
+        done = [e for e in events if e["type"] == "done"][-1]
+        assert done["settings"]["bar_height_override"] == 40
+        assert "ai-violet-theme" in (done["applied"].get("mods_upserted") or [])
+
+        ac = AgentResponseCache(Path(td) / "ac.zlib")
+        ac.put("gpt-4o-mini", "тест", "ответ")
+        assert ac.get("gpt-4o-mini", "  ТЕСТ ") == "ответ"
+        st.close()
+
+
 if __name__ == "__main__":
     test_url_helpers()
     test_tracker_blocker()
@@ -567,4 +621,5 @@ if __name__ == "__main__":
     test_translator_blacklist_and_chrome_parsers()
     test_sync_payload_merge()
     test_extension_bridge()
+    test_ram_cache_mods_and_agent()
     print("ALL CORE TESTS PASSED")

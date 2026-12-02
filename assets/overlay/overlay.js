@@ -54,13 +54,32 @@
     }
   }
 
+  let _lastModsCss = '';
+  function applyModsCss(css) {
+    const next = String(css || '');
+    if (next === _lastModsCss) return;
+    _lastModsCss = next;
+    let el = document.getElementById('lumen-ui-mods');
+    if (!next) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'lumen-ui-mods';
+      document.head.appendChild(el);
+    }
+    el.textContent = next;
+  }
+
   function syncHeight(extra = 2) {
     requestAnimationFrame(() => {
-      const h = Math.ceil(root.scrollHeight) + extra;
+      const child = root.firstElementChild;
+      const contentH = child ? Math.ceil(child.getBoundingClientRect().height) + 2 : Math.ceil(root.scrollHeight);
+      const h = Math.max(40, contentH + extra);
       send({ action: 'resize', height: h });
     });
   }
-
   function escHtml(s) {
     return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -531,6 +550,7 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'open') {
         applyTheme(msg.theme, msg.colorMode, msg.adaptiveTheme);
+        applyModsCss(msg.modsCss);
         currentMode = msg.mode;
         if (msg.mode === 'menu') renderMenu(msg.data || {});
         else if (msg.mode === 'tab_context') renderTabContext(msg.data || {});

@@ -41,6 +41,8 @@ from .chrome_import import inject_cookies_into_webview
 from .context_menu import execute_page_context_cmd
 from .extension_bridge import ExtensionBridgeServer
 from .memory import get_browser_memory_mb
+from .mods import ModManager
+from .page_cache import CompressedPageCache
 from .paths import get_webview_userdata_dir, resource_path
 from .proxy import (
     LocalProxyRouter,
@@ -48,6 +50,7 @@ from .proxy import (
     extract_host,
     remove_host_from_blacklist,
 )
+from .ram_optimizer import get_low_ram_chromium_args, run_memory_saver_pass
 from .server import LocalBrowserServer
 from .storage import BrowserStorage, normalize_input_to_url
 from .sync_client import sync_pull_and_merge, sync_push
@@ -138,11 +141,16 @@ class BrowserApp:
         self.proxy_router = LocalProxyRouter(self.settings)
         self.proxy_router.start()
 
+        self.page_cache = CompressedPageCache()
+        self.mod_manager = ModManager()
+
         self.server = LocalBrowserServer(
             storage=self.storage,
             on_action=self._on_http_action,
             get_telemetry=self.get_telemetry,
             proxy_router=self.proxy_router,
+            page_cache=self.page_cache,
+            mod_manager=self.mod_manager,
         )
         self.server.start()
         self.extension_bridge = ExtensionBridgeServer(
@@ -245,9 +253,12 @@ class BrowserApp:
             return 1.0
 
     def _scaled_bar_height(self) -> int:
-        base = 36 if self.settings.get("theme") == "oneui" else 34
+        override = int(self.settings.get("bar_height_override") or 0)
+        if override >= 28:
+            base = max(28, min(52, override))
+        else:
+            base = 36 if self.settings.get("theme") == "oneui" else 34
         return int(round(base * self._dpi_scale()))
-
     def get_chrome_color(self) -> Color:
         key = (self.settings.get("theme", "fluent"), self.settings.get("color_mode", "dark"))
         r, g, b = THEME_SURFACES.get(key, (31, 31, 31))
@@ -378,12 +389,7 @@ class BrowserApp:
     def _init_shared_webview_env(self) -> None:
         userdata = get_webview_userdata_dir()
         opts = WVCore.CoreWebView2EnvironmentOptions()
-        args_list = [
-            "--disable-background-networking",
-            "--disable-features=msEdgeSidebarV2,msSmartScreenProtection,msEdgeCollections",
-            "--enable-features=BackForwardCache",
-            "--renderer-process-limit=4",
-            "--process-per-site",
+        args_list = get_low_ram_chromium_args(self.settings) + [
             f"--proxy-server={self.proxy_router.local_proxy_url}",
             "--proxy-bypass-list=127.0.0.1;localhost;<-loopback>",
         ]
@@ -577,6 +583,8 @@ class BrowserApp:
     def _push_state_now(self) -> None:
         active_id = self.active_tab.id if self.active_tab else None
         dl_state = self.get_download_state()
+        override = int(self.settings.get("bar_height_override") or 0)
+        bar_css_h = max(28, min(52, override)) if override >= 28 else (36 if self.settings.get("theme") == "oneui" else 34)
         payload = {
             "type": "state",
             "theme": self.settings.get("theme", "fluent"),
@@ -592,8 +600,11 @@ class BrowserApp:
             "statusText": self._last_status_text,
             "proxy": self.get_proxy_state(),
             "adaptiveTheme": self.get_active_adaptive_theme(),
+            "barHeight": bar_css_h,
+            "modsCss": self.mod_manager.get_active_chrome_css(),
         }
         self._post_to_chrome(payload)
+
     def get_proxy_state(self) -> dict[str, Any]:
         t = self.active_tab
         active_host = ""
@@ -947,15 +958,17 @@ class BrowserApp:
             x = top_left.X + root_w - w - int(16 * scale)
             y = top_left.Y + int(10 * scale)
         elif mode == "page_context":
-            w = int(308 * scale)
-            h = int(420 * scale)
+            max_win_w = max(int(220 * scale), min(int(272 * scale), root_w - int(20 * scale)))
+            w = max_win_w
+            h = int(180 * scale)
             sx = int((anchor or {}).get("screen_x", top_left.X + 40))
             sy = int((anchor or {}).get("screen_y", top_left.Y + 40))
             scr = WinForms.Screen.FromPoint(Point(sx, sy))
             wa = scr.WorkingArea
-            x = max(wa.Left + 4, min(sx, wa.Right - w - 4))
-            y = max(wa.Top + 4, min(sy, wa.Bottom - int(160 * scale)))
-            h = min(h, max(int(120 * scale), wa.Bottom - wa.Top - 12))
+            x = sx if (sx + w + 6 <= wa.Right) else max(wa.Left + 6, sx - w)
+            x = max(wa.Left + 4, min(x, wa.Right - w - 4))
+            y = max(wa.Top + 4, min(sy, wa.Bottom - int(100 * scale)))
+            h = min(h, max(int(100 * scale), wa.Bottom - wa.Top - 12))
             self._overlay_mode = mode
             self.overlay_form.Location = Point(x, y)
             self.overlay_form.Size = Size(w, h)
@@ -980,6 +993,7 @@ class BrowserApp:
             "theme": self.settings.get("theme", "fluent"),
             "colorMode": self.settings.get("color_mode", "dark"),
             "adaptiveTheme": self.get_active_adaptive_theme(),
+            "modsCss": self.mod_manager.get_active_chrome_css(),
             "data": data or {},
         }
         if mode == "menu":
@@ -1038,16 +1052,17 @@ class BrowserApp:
         if self._overlay_mode == "page_context":
             scr = WinForms.Screen.FromControl(self.overlay_form)
             wa = scr.WorkingArea
-            max_h = max(int(100 * scale), wa.Bottom - wa.Top - 12)
+            win_max_h = max(int(140 * scale), self.form.Height - int(24 * scale))
+            max_h = min(win_max_h, max(int(100 * scale), wa.Bottom - wa.Top - 12))
             target_h = max(int(48 * scale), min(int(round(css_height * scale)), max_h))
-            if abs(self.overlay_form.Height - target_h) > 2:
+            if abs(self.overlay_form.Height - target_h) > 1:
                 self.overlay_form.Height = target_h
             if self.overlay_form.Bottom > wa.Bottom - 4:
                 self.overlay_form.Top = max(wa.Top + 4, wa.Bottom - target_h - 4)
             return
         max_h = max(int(60 * scale), self.content_panel.Height - int(24 * scale))
         target_h = max(int(48 * scale), min(int(round(css_height * scale)), max_h))
-        if abs(self.overlay_form.Height - target_h) > 2:
+        if abs(self.overlay_form.Height - target_h) > 1:
             self.overlay_form.Height = target_h
 
     def _refresh_downloads_overlay(self) -> None:
@@ -1649,8 +1664,23 @@ class BrowserApp:
         if action == "clear_browsing_data":
             self.ui_invoke(lambda: self.clear_browsing_data(payload))
             return True
+        if action == "clear_page_cache":
+            self.page_cache.clear()
+            return True
+        if action == "mods_changed":
+            self.ui_invoke(self.apply_mods_live)
+            return True
         return None
 
+    def apply_mods_live(self) -> None:
+        """Push active UI/page mods immediately to chrome, overlays, internal pages, and active tabs."""
+        self.emit_state()
+        for t in self.tabs:
+            if t.core is not None and not t._disposed:
+                if t.is_internal():
+                    t.notify_internal_theme()
+                else:
+                    t.apply_page_mods()
     def apply_updated_settings(self, updated: dict[str, Any]) -> None:
         self.settings = updated
         self.proxy_router.update_config(updated)
@@ -1868,52 +1898,13 @@ class BrowserApp:
         }
 
     def free_memory_now(self) -> int:
-        freed = 0
-        for t in self.tabs:
-            if t is self.active_tab or t.is_playing_audio:
-                continue
-            if t.webview is not None and not t.is_sleeping:
-                if t.suspend():
-                    freed += 1
-        self.emit_state()
-        return freed
+        res = run_memory_saver_pass(self, force_deep=True)
+        return int(res.get("discarded", 0)) + int(res.get("slept", 0))
 
     def _on_memory_saver_tick(self, sender: Any, e: Any) -> None:
         if self._closing:
             return
-        now = time.time()
-        sleep_min = float(self.settings.get("sleep_minutes", 3) or 0)
-        discard_min = float(self.settings.get("discard_minutes", 15) or 0)
-        max_live = int(self.settings.get("max_active_tabs", 8) or 0)
-
-        bg_live = [
-            t
-            for t in self.tabs
-            if t is not self.active_tab and t.webview is not None and not t.is_playing_audio
-        ]
-
-        # 1. Suspend idle background tabs
-        if sleep_min > 0:
-            sleep_sec = sleep_min * 60.0
-            for t in bg_live:
-                if not t.is_sleeping and (now - t.last_active_at) >= sleep_sec:
-                    t.suspend()
-
-        # 2. Enforce max_active_tabs by suspending oldest awake tabs
-        if max_live > 0:
-            awake = [t for t in bg_live if not t.is_sleeping]
-            if len(awake) + 1 > max_live:
-                awake.sort(key=lambda x: x.last_active_at)
-                for t in awake[: len(awake) + 1 - max_live]:
-                    t.suspend()
-
-        # 3. Deep discard very old unpinned background tabs (frees 100% renderer RAM)
-        if discard_min > 0:
-            discard_sec = discard_min * 60.0
-            for t in bg_live:
-                if not t.pinned and (now - t.last_active_at) >= discard_sec:
-                    t.discard()
-
+        run_memory_saver_pass(self, force_deep=False)
     # ---- Keyboard Shortcuts ----
 
     def _on_chrome_keydown(self, sender: Any, e: Any) -> None:
@@ -2192,6 +2183,7 @@ class BrowserApp:
             self.chrome_webview.Dispose()
         except Exception:
             pass
+        self.page_cache.flush(force=True)
         self.extension_bridge.stop()
         self.server.stop()
         self.proxy_router.stop()

@@ -77,6 +77,7 @@ class LocalBrowserServer:
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0 or length > 8 * 1024 * 1024:
                     return {}
+                raw = self.rfile.read(length)
                 try:
                     data = json.loads(raw.decode("utf-8"))
                     return data if isinstance(data, dict) else {}
@@ -178,6 +179,7 @@ class LocalBrowserServer:
                 elif path == "/api/suggest":
                     q = (qs.get("q") or [""])[0].strip()
                     local = parent.storage.search_suggestions(q, limit=5) if q else []
+                    remote: list[dict[str, Any]] = []
                     if q and len(q) >= 2 and "://" not in q and not q.startswith("lumen:"):
                         remote = parent._fetch_google_suggestions(q, limit=5)
                     settings = parent.storage.get_settings()
@@ -223,6 +225,7 @@ class LocalBrowserServer:
                     if parent.on_action:
                         parent.on_action("bookmarks_changed", {})
                     self._send_json(item)
+                elif path == "/api/downloads/clear":
                     parent.storage.clear_downloads()
                     self._send_json({"ok": True})
                 elif path == "/api/downloads/action":
@@ -322,6 +325,7 @@ class LocalBrowserServer:
                         parent.on_action("settings_updated", updated)
                     self._send_json({"ok": True, "host": host, "blocked": bool(blocked), "settings": updated})
                 elif path == "/api/action":
+                    act = str(body.get("action", "")).strip()
                     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
                     res = parent.on_action(act, payload) if (parent.on_action and act) else None
                     self._send_json({"ok": True, "result": res})
@@ -348,6 +352,7 @@ class LocalBrowserServer:
                         if parent.on_action:
                             parent.on_action("bookmarks_changed", {})
                         self._send_json({"ok": True})
+                        return
                     if res == "downloads":
                         parent.storage.delete_download(item_id)
                         self._send_json({"ok": True})

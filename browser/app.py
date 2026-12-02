@@ -62,8 +62,11 @@ from .win32_window import (
     begin_native_drag,
     enable_resizable_frameless_style,
     install_frameless_wndproc,
+    is_foreground_in_hwnds,
     open_file_native,
+    restore_foreground_hwnd,
     reveal_in_explorer,
+    set_window_noactivate,
 )
 logger = logging.getLogger("lumen.app")
 
@@ -982,6 +985,11 @@ class BrowserApp:
 
         self._post_to_overlay(payload)
 
+        try:
+            if self.overlay_form.IsHandleCreated:
+                set_window_noactivate(int(self.overlay_form.Handle.ToInt64()), mode == "omnibox")
+        except Exception:
+            pass
         if not self.overlay_form.Visible:
             self.overlay_form.Show(self.form)
         if mode in ("find", "menu", "tab_context", "downloads", "proxy", "tools", "cookies", "page_context"):
@@ -1019,7 +1027,19 @@ class BrowserApp:
         was_omnibox = self._overlay_mode == "omnibox"
         self._overlay_mode = None
         if self.overlay_form.Visible:
+            overlay_had_fg = False
+            try:
+                if self.overlay_form.IsHandleCreated:
+                    overlay_had_fg = is_foreground_in_hwnds(int(self.overlay_form.Handle.ToInt64()))
+            except Exception:
+                pass
             self.overlay_form.Hide()
+            if overlay_had_fg and self.form.IsHandleCreated:
+                restore_foreground_hwnd(int(self.form.Handle.ToInt64()))
+                try:
+                    self.form.Activate()
+                except Exception:
+                    pass
             try:
                 if self.overlay_webview.CoreWebView2 is not None:
                     self.overlay_webview.CoreWebView2.MemoryUsageTargetLevel = (
@@ -1187,6 +1207,7 @@ class BrowserApp:
                 self.emit_state()
             self.show_overlay("menu")
         elif action == "find":
+            q = str(msg.get("query", ""))
             backwards = bool(msg.get("backwards", False))
             if self.active_tab:
                 self.active_tab.find_in_page(
@@ -1925,8 +1946,14 @@ class BrowserApp:
 
     def _on_form_deactivated(self, sender: Any, e: Any) -> None:
         # Don't dim traffic lights when focus moved to our own overlay popup
-        if self.overlay_form.Visible and self.overlay_form.ContainsFocus:
-            return
+        if self.overlay_form.Visible:
+            try:
+                ov_hwnd = int(self.overlay_form.Handle.ToInt64()) if self.overlay_form.IsHandleCreated else 0
+                if self.overlay_form.ContainsFocus or (ov_hwnd and is_foreground_in_hwnds(ov_hwnd)):
+                    return
+            except Exception:
+                if self.overlay_form.ContainsFocus:
+                    return
         self._window_active = False
         self.emit_state()
 

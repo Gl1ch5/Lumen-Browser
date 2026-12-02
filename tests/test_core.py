@@ -318,7 +318,13 @@ def test_storage_and_server() -> None:
         # Local HTTP server + proxy status API
         router = LocalProxyRouter(s1)
         router.start()
-        srv = LocalBrowserServer(storage=st, get_telemetry=lambda: {"total_mb": 42.0}, proxy_router=router)
+        seen_actions: list[tuple[str, dict]] = []
+        srv = LocalBrowserServer(
+            storage=st,
+            on_action=lambda a, p: seen_actions.append((a, p)) or True,
+            get_telemetry=lambda: {"total_mb": 42.0},
+            proxy_router=router,
+        )
         port = srv.start()
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/settings", timeout=5) as r:
@@ -327,6 +333,32 @@ def test_storage_and_server() -> None:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/proxy/status?host=m.vk.com", timeout=5) as r:
                 pdata = json.loads(r.read().decode())
                 assert pdata["host_bypassed"] is True
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/suggest?q=lumen", timeout=5) as r:
+                sdata = json.loads(r.read().decode())
+                assert sdata["query"] == "lumen" and isinstance(sdata["remote"], list)
+
+            # Verify POST /api/action, /api/settings, /api/shortcuts, /api/downloads/clear & DELETE /api/shortcuts
+            def _req(path: str, method: str = "POST", body: dict | None = None) -> dict:
+                raw = json.dumps(body).encode("utf-8") if body is not None else None
+                headers = {"Content-Type": "application/json"} if raw is not None else {}
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=raw, method=method, headers=headers)
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return json.loads(resp.read().decode())
+
+            act_res = _req("/api/action", "POST", {"action": "open_internal", "payload": {"page": "settings"}})
+            assert act_res["ok"] is True and seen_actions[-1] == ("open_internal", {"page": "settings"})
+
+            upd_res = _req("/api/settings", "POST", {"color_mode": "dark"})
+            assert upd_res["color_mode"] == "dark"
+
+            sc_res = _req("/api/shortcuts", "POST", {"title": "Docs", "url": "https://docs.python.org"})
+            assert sc_res["id"] > 0 and len(st.get_downloads()) == 1  # /api/shortcuts must not clear downloads!
+            assert _req(f"/api/shortcuts/{sc_res['id']}", "DELETE")["ok"] is True
+
+            st.upsert_download("dl2", "https://example.com/b.zip", "b.zip", "/tmp/b.zip", 100, 100, "completed")
+            assert len(st.get_downloads()) == 2
+            assert _req("/api/downloads/clear", "POST")["ok"] is True
+            assert [d["id"] for d in st.get_downloads()] == ["dl1"]
             for asset in (
                 "/chrome/index.html",
                 "/overlay/index.html",

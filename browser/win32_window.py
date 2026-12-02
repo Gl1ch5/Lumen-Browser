@@ -36,17 +36,28 @@ DWMWCP_ROUNDSMALL = 3
 
 MONITOR_DEFAULTTONEAREST = 2
 GWL_STYLE = -16
+GWL_EXSTYLE = -20
 GWLP_WNDPROC = -4
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
 WS_MINIMIZEBOX = 0x00020000
 WS_MAXIMIZEBOX = 0x00010000
 WS_SYSMENU = 0x00080000
+WS_EX_NOACTIVATE = 0x08000000
+GA_ROOT = 2
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_FRAMECHANGED = 0x0020
+
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromWindow.restype = wintypes.HANDLE
+user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+user32.GetMonitorInfoW.restype = wintypes.BOOL
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
 
 LRESULT = ctypes.c_ssize_t
 WPARAM = ctypes.c_size_t
@@ -208,7 +219,7 @@ def install_frameless_wndproc(
 
         if msg == WM_NCHITTEST:
             res = user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
-            if not fs and not user32.IsZoomed(wintypes.HWND(h)) and res == HTCLIENT:
+            if not fs and not user32.IsZoomed(wintypes.HWND(h)) and res in (HTCLIENT, 0, -1):
                 sx = ctypes.c_short(lparam & 0xFFFF).value
                 sy = ctypes.c_short((lparam >> 16) & 0xFFFF).value
                 try:
@@ -219,6 +230,8 @@ def install_frameless_wndproc(
                 ht = hit_test_window_rect(h, sx, sy, border=border)
                 if ht != HTCLIENT:
                     return ht
+                if res != HTCLIENT:
+                    return HTCLIENT
             return res
 
         return user32.CallWindowProcW(prev_holder[0], h, msg, wparam, lparam)
@@ -229,13 +242,65 @@ def install_frameless_wndproc(
     _SUBCLASS_REFS[hwnd] = (cb, prev)
 
 
+def set_window_noactivate(hwnd: int, noactivate: bool) -> None:
+    """Toggle WS_EX_NOACTIVATE so non-modal popups (like omnibox dropdown) do not steal focus."""
+    if not hwnd:
+        return
+    try:
+        get_ptr = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+        set_ptr = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        get_ptr.argtypes = [wintypes.HWND, ctypes.c_int]
+        get_ptr.restype = ctypes.c_ssize_t
+        set_ptr.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        set_ptr.restype = ctypes.c_ssize_t
+        ex = int(get_ptr(wintypes.HWND(hwnd), GWL_EXSTYLE))
+        new_ex = (ex | WS_EX_NOACTIVATE) if noactivate else (ex & ~WS_EX_NOACTIVATE)
+        if new_ex != ex:
+            set_ptr(wintypes.HWND(hwnd), GWL_EXSTYLE, new_ex)
+    except Exception:
+        pass
+
+
+def is_foreground_in_hwnds(*hwnds: int) -> bool:
+    """Return True if the active foreground window (or its root owner) matches any given HWND."""
+    targets = {int(h) for h in hwnds if h}
+    if not targets:
+        return False
+    try:
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        fg_val = int(fg)
+        if fg_val in targets:
+            return True
+        root = user32.GetAncestor(fg, GA_ROOT)
+        return bool(root and int(root) in targets)
+    except Exception:
+        return False
+
+
+def restore_foreground_hwnd(hwnd: int) -> None:
+    """Restore foreground activation to the main browser window after closing a popup."""
+    if not hwnd:
+        return
+    try:
+        user32.SetForegroundWindow(wintypes.HWND(hwnd))
+    except Exception:
+        pass
+
+
 def begin_native_drag(hwnd: int) -> None:
     """Initiate native Windows titlebar drag (supports Aero Snap automatically)."""
     if not hwnd:
         return
     try:
+        if (user32.GetAsyncKeyState(0x01) & 0x8000) == 0:
+            return
+        pt = POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        lparam = ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
         user32.ReleaseCapture()
-        user32.SendMessageW(wintypes.HWND(hwnd), WM_NCLBUTTONDOWN, HTCAPTION, 0)
+        user32.SendMessageW(wintypes.HWND(hwnd), WM_NCLBUTTONDOWN, HTCAPTION, lparam)
     except Exception:
         pass
 

@@ -203,7 +203,12 @@ def perform_uninstall(install_dir: Path, purge_data: bool = False) -> dict[str, 
 
 def _launch_browser(exe_path: str) -> None:
     try:
-        subprocess.Popen([exe_path], creationflags=0x00000008, close_fds=True)
+        subprocess.Popen([exe_path], creationflags=0x01000000 | 0x00000200 | 0x00000008, close_fds=True)
+    except OSError:
+        try:
+            subprocess.Popen([exe_path], creationflags=0x00000200 | 0x00000008, close_fds=True)
+        except Exception:
+            pass
     except Exception:
         pass
 

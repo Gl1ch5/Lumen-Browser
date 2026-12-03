@@ -17,7 +17,7 @@
   </div>
 
   <div class="home-wrap">
-    <nav class="home-top" aria-label="Навигация">
+    <nav id="homeTop" class="home-top" aria-label="Навигация">
       <button type="button" class="top-icon-btn" data-page="bookmarks" data-i18n-title="nav.bookmarks" title="Закладки">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3 4.4 13.2l.7-4-2.9-2.8 4-.6z"/></svg>
       </button>
@@ -35,13 +35,13 @@
       </button>
     </nav>
 
-    <main class="home-center">
+    <main id="homeCenter" class="home-center">
       <div id="clockBlock" class="clock-block">
         <div id="clockTime" class="clock-time">00:00</div>
         <div id="clockDate" class="clock-date"></div>
       </div>
 
-      <div class="search-box-wrap">
+      <div id="searchWrap" class="search-box-wrap">
         <form id="searchForm" class="search-box" autocomplete="off">
           <span class="search-box-icon" aria-hidden="true">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="M10.6 10.6L14 14"/></svg>
@@ -70,56 +70,178 @@
         </button>
       </div>
 
-      <button type="button" id="bgTrigger" class="bg-trigger" data-i18n-title="home.bg" title="Фон">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.8" cy="6.5" r="1.1"/><path d="M2.5 11.2l3.1-3 2.5 2.4 2-1.8 3.4 2.8" stroke-linecap="round"/></svg>
+      <button type="button" id="bgTrigger" class="customize-trigger" data-i18n-title="home.customize" title="Кастомизировать">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor"/><circle cx="7" cy="11.5" r="1.4" fill="currentColor"/></svg>
+        <span data-i18n="home.customize">Кастомизировать</span>
       </button>
     </div>
   </div>
 
+  <!-- Rich Home Screen Customizer Drawer -->
   <div id="bgPanel" class="bg-panel" hidden>
     <div class="bg-panel-head">
-      <span data-i18n="home.bg_title">Фон новой вкладки</span>
+      <span data-i18n="home.customize_title">Кастомизация главного экрана</span>
       <button type="button" id="bgClose" class="pill-icon-btn" data-i18n-title="home.bg_close" title="Закрыть">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
       </button>
     </div>
 
     <div class="bg-seg" role="tablist">
-      <button type="button" data-bg-mode="clean" data-i18n="home.bg_clean">Чистый</button>
-      <button type="button" data-bg-mode="ambient" data-i18n="home.bg_ambient">Живой</button>
-      <button type="button" data-bg-mode="custom" data-i18n="home.bg_custom">Видео / Фото</button>
+      <button type="button" class="active" data-cust-tab="grid" data-i18n="home.tab_grid">Сетка</button>
+      <button type="button" data-cust-tab="layout" data-i18n="home.tab_layout">Макет</button>
+      <button type="button" data-cust-tab="bg" data-i18n="home.tab_bg">Фон</button>
     </div>
 
-    <div class="bg-upload-row">
-      <label class="btn btn-primary" style="cursor:pointer;border:none;">
-        <span data-i18n="home.bg_upload">Загрузить файл</span>
-        <input type="file" id="bgFileInput" accept=".mp4,.webm,.jpg,.jpeg,.png,.webp,.gif" hidden />
-      </label>
-      <button type="button" id="bgClearBtn" class="btn" style="flex:0 0 auto;border:none;" data-i18n="home.bg_reset">Сброс</button>
-    </div>
+    <div class="cust-body">
+      <!-- Tab 1: Grid & Unlimited Shortcuts -->
+      <div class="cust-pane active" data-cust-pane="grid">
+        <div class="cust-section-label">Стиль сетки и плиток</div>
+        <div class="style-picker-grid">
+          <button type="button" class="style-opt" data-tile-style="rounded">Скруглённая</button>
+          <button type="button" class="style-opt" data-tile-style="circle">Круглая</button>
+          <button type="button" class="style-opt" data-tile-style="square">Квадратная</button>
+          <button type="button" class="style-opt" data-tile-style="card">Карточки</button>
+          <button type="button" class="style-opt" data-tile-style="transparent">Без фона</button>
+          <button type="button" class="style-opt" data-tile-style="compact">Пилюли</button>
+        </div>
 
-    <div class="bg-url-row">
-      <input id="bgUrlInput" class="bg-url-input" type="url" data-i18n-placeholder="home.bg_url_placeholder" placeholder="Ссылка на MP4 / WebM / фото..." />
-      <button type="button" id="bgUrlFetchBtn" class="btn btn-sm" style="border:none;flex-shrink:0;" data-i18n="home.bg_url_btn">Скачать в кэш</button>
-    </div>
+        <div class="cust-section-label">Размер иконок</div>
+        <div class="bg-seg seg-4">
+          <button type="button" data-tile-size="sm">S</button>
+          <button type="button" data-tile-size="md">M</button>
+          <button type="button" data-tile-size="lg">L</button>
+          <button type="button" data-tile-size="xl">XL</button>
+        </div>
 
-    <div class="bg-row">
-      <label for="bgDimRange" data-i18n="home.bg_dim">Затемнение</label>
-      <input type="range" id="bgDimRange" min="0" max="80" step="5" value="40" />
+        <div class="bg-row">
+          <label for="ntGridColsSelect">Колонок в ряду</label>
+          <select id="ntGridColsSelect" class="cust-select">
+            <option value="0">Авто</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+            <option value="10">10</option>
+            <option value="12">12</option>
+          </select>
+        </div>
+
+        <div class="bg-row">
+          <label for="ntGridGapRange">Отступы <span id="ntGridGapVal" class="cust-val">10px</span></label>
+          <input type="range" id="ntGridGapRange" min="4" max="28" step="2" value="10" />
+        </div>
+
+        <div class="bg-row">
+          <label for="ntTileOpacityRange">Фон плиток <span id="ntTileOpacityVal" class="cust-val">100%</span></label>
+          <input type="range" id="ntTileOpacityRange" min="0" max="100" step="5" value="100" />
+        </div>
+
+        <div class="bg-row">
+          <span>Подписи под иконками</span>
+          <button type="button" id="ntShowLabelsSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="bg-row">
+          <span>Показывать быстрые кнопки</span>
+          <button type="button" id="ntShowShortcutsSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="bg-row">
+          <span>Кнопка «+ Добавить» в сетке</span>
+          <button type="button" id="ntShowAddBtnSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+
+        <button type="button" id="ntQuickAddBtn" class="btn btn-primary" style="width:100%;">+ Добавить быструю кнопку</button>
+      </div>
+
+      <!-- Tab 2: Layout, Clock & Search -->
+      <div class="cust-pane" data-cust-pane="layout">
+        <div class="cust-section-label">Расположение по вертикали</div>
+        <div class="bg-seg">
+          <button type="button" data-nt-align="top">Сверху</button>
+          <button type="button" data-nt-align="center">По центру</button>
+          <button type="button" data-nt-align="bottom">Снизу</button>
+        </div>
+
+        <div class="bg-row">
+          <label for="ntMaxWidthRange">Ширина сетки <span id="ntMaxWidthVal" class="cust-val">720px</span></label>
+          <input type="range" id="ntMaxWidthRange" min="480" max="1280" step="40" value="720" />
+        </div>
+
+        <div class="cust-section-label">Строка поиска</div>
+        <div class="bg-row">
+          <span>Показывать поиск</span>
+          <button type="button" id="ntShowSearchSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="style-picker-grid cols-2">
+          <button type="button" class="style-opt" data-search-style="rounded">Скруглённая</button>
+          <button type="button" class="style-opt" data-search-style="pill">Капсула</button>
+          <button type="button" class="style-opt" data-search-style="square">Квадратная</button>
+          <button type="button" class="style-opt" data-search-style="minimal">Минимал</button>
+        </div>
+
+        <div class="cust-section-label">Часы и панель</div>
+        <div class="bg-row">
+          <span data-i18n="home.bg_clock">Часы</span>
+          <button type="button" id="clockToggle" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="bg-row">
+          <label for="ntClockSizeRange">Размер часов <span id="ntClockSizeVal" class="cust-val">64px</span></label>
+          <input type="range" id="ntClockSizeRange" min="36" max="96" step="4" value="64" />
+        </div>
+        <div class="bg-row">
+          <span>Показывать секунды</span>
+          <button type="button" id="ntClockSecSwitch" class="switch" role="switch" aria-checked="false"></button>
+        </div>
+        <div class="bg-row">
+          <span>Показывать дату</span>
+          <button type="button" id="ntShowDateSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="bg-row">
+          <span>Верхняя панель иконок</span>
+          <button type="button" id="ntShowTopNavSwitch" class="switch on" role="switch" aria-checked="true"></button>
+        </div>
+
+        <button type="button" id="ntResetLayoutBtn" class="btn" style="width:100%;">Сбросить настройки экрана</button>
+      </div>
+
+      <!-- Tab 3: Background & Wallpapers -->
+      <div class="cust-pane" data-cust-pane="bg">
+        <div class="cust-section-label">Режим фона</div>
+        <div class="bg-seg" role="tablist">
+          <button type="button" data-bg-mode="clean" data-i18n="home.bg_clean">Чистый</button>
+          <button type="button" data-bg-mode="ambient" data-i18n="home.bg_ambient">Живой</button>
+          <button type="button" data-bg-mode="custom" data-i18n="home.bg_custom">Видео / Фото</button>
+        </div>
+
+        <div class="bg-upload-row">
+          <label class="btn btn-primary" style="cursor:pointer;border:none;">
+            <span data-i18n="home.bg_upload">Загрузить файл</span>
+            <input type="file" id="bgFileInput" accept=".mp4,.webm,.jpg,.jpeg,.png,.webp,.gif" hidden />
+          </label>
+          <button type="button" id="bgClearBtn" class="btn" style="flex:0 0 auto;" data-i18n="home.bg_reset">Сброс</button>
+        </div>
+
+        <div class="bg-url-row">
+          <input id="bgUrlInput" class="bg-url-input" type="url" data-i18n-placeholder="home.bg_url_placeholder" placeholder="Ссылка на MP4 / WebM / фото..." />
+          <button type="button" id="bgUrlFetchBtn" class="btn btn-sm" style="flex-shrink:0;" data-i18n="home.bg_url_btn">Скачать в кэш</button>
+        </div>
+
+        <div class="bg-row">
+          <label for="bgDimRange" data-i18n="home.bg_dim">Затемнение</label>
+          <input type="range" id="bgDimRange" min="0" max="80" step="5" value="40" />
+        </div>
+        <div class="bg-row">
+          <label for="bgBlurRange" data-i18n="home.bg_blur">Размытие</label>
+          <input type="range" id="bgBlurRange" min="0" max="20" step="1" value="0" />
+        </div>
+        <div id="bgStatus" class="bg-status" data-i18n="home.bg_hint">Видео кэшируется локально и ставится на паузу в фоне.</div>
+      </div>
     </div>
-    <div class="bg-row">
-      <label for="bgBlurRange" data-i18n="home.bg_blur">Размытие</label>
-      <input type="range" id="bgBlurRange" min="0" max="20" step="1" value="0" />
-    </div>
-    <div class="bg-row">
-      <span data-i18n="home.bg_clock">Часы</span>
-      <button type="button" id="clockToggle" class="switch on" role="switch" aria-checked="true"></button>
-    </div>
-    <div id="bgStatus" class="bg-status" data-i18n="home.bg_hint">Видео кэшируется локально и ставится на паузу в фоне.</div>
   </div>
 
   <script src="/shared/i18n.js"></script>
   <script src="/pages/pages.js"></script>
+  <script src="/pages/newtab_customizer.js"></script>
   <script src="/pages/newtab.js"></script>
 </body>
 </html>

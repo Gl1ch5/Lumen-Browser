@@ -1,3 +1,10 @@
+:root {
+  --nt-grid-gap: 10px;
+  --nt-tile-alpha: 1;
+  --nt-clock-size: 64px;
+  --nt-max-width: 720px;
+}
+
 .home-bg-layer {
   position: fixed;
   inset: 0;
@@ -45,6 +52,10 @@
   gap: 2px;
 }
 
+.home-top[hidden] {
+  display: none;
+}
+
 .top-icon-btn {
   width: 34px;
   height: 34px;
@@ -78,16 +89,24 @@
   color: #ffffff;
 }
 
-/* Center focus stack */
+/* Center focus stack with configurable width & vertical alignment */
 .home-center {
   width: 100%;
-  max-width: 560px;
+  max-width: var(--nt-max-width);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 28px;
+  gap: 26px;
   margin: auto 0;
-  padding: 12px 0 40px;
+  padding: 12px 0 36px;
+}
+
+html[data-nt-align="top"] .home-center {
+  margin: 16px 0 auto;
+}
+
+html[data-nt-align="bottom"] .home-center {
+  margin: auto 0 12px;
 }
 
 .clock-block {
@@ -98,8 +117,13 @@
   user-select: none;
 }
 
+.clock-block[hidden],
+.clock-date[hidden] {
+  display: none;
+}
+
 .clock-time {
-  font-size: 64px;
+  font-size: var(--nt-clock-size);
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1;
@@ -121,10 +145,15 @@
   color: rgba(244, 244, 245, 0.76);
 }
 
-/* Borderless search bar */
+/* Search bar & styles */
 .search-box-wrap {
   width: 100%;
+  max-width: 560px;
   position: relative;
+}
+
+.search-box-wrap[hidden] {
+  display: none;
 }
 
 .search-box {
@@ -135,12 +164,34 @@
   padding: 0 18px;
   border-radius: 14px;
   background: var(--bg-surface);
-  border: none;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+html[data-nt-search-style="pill"] .search-box {
+  border-radius: 999px;
+}
+
+html[data-nt-search-style="square"] .search-box {
+  border-radius: 4px;
+}
+
+html[data-nt-search-style="minimal"] .search-box {
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--border-strong);
+  padding: 0 6px;
 }
 
 .search-box:hover {
   background: var(--bg-surface-hover);
+}
+
+html[data-nt-search-style="minimal"] .search-box:hover,
+html[data-nt-search-style="minimal"] .search-box:focus-within {
+  background: transparent;
+  box-shadow: none;
+  border-bottom-color: var(--accent);
 }
 
 .search-box:focus-within {
@@ -198,6 +249,7 @@
   right: 0;
   top: calc(100% + 6px);
   background: var(--bg-overlay);
+  border: 1px solid var(--border-hairline);
   border-radius: 12px;
   padding: 6px;
   z-index: 30;
@@ -241,28 +293,41 @@
   max-width: 45%;
 }
 
-/* Minimal borderless speed dial */
+/* Unlimited Speed Dial Grid + 6 styles + 4 sizes */
 .shortcuts-grid {
   width: 100%;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: var(--nt-grid-gap);
+}
+
+.shortcuts-grid[hidden] {
+  display: none;
+}
+
+.shortcuts-grid.fixed-cols {
+  display: grid;
+  justify-items: center;
 }
 
 .shortcut-tile {
   position: relative;
-  width: 72px;
+  width: 76px;
   padding: 10px 6px 8px;
   border-radius: 12px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.shortcuts-grid.fixed-cols .shortcut-tile {
+  width: 100%;
 }
 
 .shortcut-tile:hover {
@@ -274,11 +339,11 @@
 }
 
 .shortcut-icon {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
-  background: var(--bg-surface);
-  border: none;
+  background: color-mix(in srgb, var(--bg-surface) calc(var(--nt-tile-alpha) * 100%), transparent);
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -286,10 +351,12 @@
   font-weight: 600;
   color: var(--text-secondary);
   overflow: hidden;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, border-color 150ms ease, border-radius 150ms ease;
 }
 
 .has-wallpaper .shortcut-icon {
-  background: rgba(24, 24, 28, 0.56);
+  background: rgba(24, 24, 28, calc(0.56 * var(--nt-tile-alpha)));
   backdrop-filter: blur(12px);
 }
 
@@ -302,6 +369,97 @@
 .shortcut-icon svg {
   width: 18px;
   height: 18px;
+}
+
+/* Tile Sizes */
+html[data-nt-tile-size="sm"] .shortcut-tile { width: 64px; padding: 8px 4px 6px; gap: 5px; }
+html[data-nt-tile-size="sm"] .shortcut-icon { width: 34px; height: 34px; border-radius: 9px; font-size: 13px; }
+html[data-nt-tile-size="sm"] .shortcut-icon img { width: 18px; height: 18px; }
+html[data-nt-tile-size="sm"] .shortcut-label { font-size: 11px; }
+
+html[data-nt-tile-size="lg"] .shortcut-tile { width: 92px; padding: 12px 8px 10px; gap: 8px; }
+html[data-nt-tile-size="lg"] .shortcut-icon { width: 54px; height: 54px; border-radius: 14px; font-size: 18px; }
+html[data-nt-tile-size="lg"] .shortcut-icon img { width: 28px; height: 28px; }
+html[data-nt-tile-size="lg"] .shortcut-label { font-size: 12px; }
+
+html[data-nt-tile-size="xl"] .shortcut-tile { width: 108px; padding: 14px 8px 12px; gap: 9px; }
+html[data-nt-tile-size="xl"] .shortcut-icon { width: 66px; height: 66px; border-radius: 18px; font-size: 20px; }
+html[data-nt-tile-size="xl"] .shortcut-icon img { width: 34px; height: 34px; }
+html[data-nt-tile-size="xl"] .shortcut-label { font-size: 12.5px; }
+
+/* Tile Styles */
+html[data-nt-tile-style="circle"] .shortcut-icon {
+  border-radius: 50% !important;
+}
+
+html[data-nt-tile-style="square"] .shortcut-icon,
+html[data-nt-tile-style="square"] .shortcut-tile {
+  border-radius: 4px !important;
+}
+
+html[data-nt-tile-style="card"] .shortcut-tile {
+  background: color-mix(in srgb, var(--bg-surface) calc(var(--nt-tile-alpha) * 100%), transparent);
+  border-color: var(--border-hairline);
+}
+
+html[data-nt-tile-style="card"] .shortcut-tile:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+}
+
+html[data-nt-tile-style="card"] .shortcut-icon {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+html[data-nt-tile-style="transparent"] .shortcut-icon {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  border-color: transparent !important;
+}
+
+html[data-nt-tile-style="transparent"] .shortcut-tile:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-nt-tile-style="compact"] .shortcut-tile {
+  width: auto !important;
+  min-width: 112px;
+  max-width: 196px;
+  flex-direction: row;
+  padding: 6px 12px 6px 8px;
+  gap: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-surface) calc(var(--nt-tile-alpha) * 100%), transparent);
+  border-color: var(--border-hairline);
+}
+
+html[data-nt-tile-style="compact"] .shortcuts-grid.fixed-cols .shortcut-tile {
+  width: 100% !important;
+  max-width: none;
+}
+
+html[data-nt-tile-style="compact"] .shortcut-icon {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  font-size: 12px;
+}
+
+html[data-nt-tile-style="compact"] .shortcut-icon img {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+html[data-nt-tile-style="compact"] .shortcut-label {
+  text-align: left;
+  font-size: 12px;
+}
+
+html[data-nt-labels="off"] .shortcut-label {
+  display: none;
 }
 
 .shortcut-label {
@@ -320,7 +478,7 @@
 }
 
 .has-wallpaper .shortcut-label {
-  color: rgba(244, 244, 245, 0.85);
+  color: rgba(244, 244, 245, 0.88);
 }
 
 .shortcut-del {
@@ -355,11 +513,13 @@
 
 .add-form {
   width: 100%;
+  max-width: 560px;
   display: none;
   gap: 8px;
   padding: 10px;
   border-radius: 12px;
   background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
 }
 
 .add-form.open {
@@ -372,14 +532,18 @@
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
-  border: none;
+  border: 1px solid var(--border-hairline);
   background: var(--bg-page);
   color: var(--text-primary);
   font-size: 13px;
   outline: none;
 }
 
-/* Footer: subtle default prompt + wallpaper icon button */
+.add-form input:focus {
+  border-color: var(--accent);
+}
+
+/* Footer: default prompt + Customize pill button */
 .home-footer {
   width: 100%;
   display: flex;
@@ -438,34 +602,57 @@
 .pill-icon-btn svg { width: 13px; height: 13px; }
 .pill-icon-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
 
-.bg-trigger {
-  width: 34px;
+.customize-trigger {
   height: 34px;
+  padding: 0 13px;
   border-radius: 9px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 7px;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
-.bg-trigger svg { width: 16px; height: 16px; }
-.bg-trigger:hover { background: var(--bg-surface); color: var(--text-primary); }
-.has-wallpaper .bg-trigger { color: rgba(244, 244, 245, 0.78); }
-.has-wallpaper .bg-trigger:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.customize-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
 
+.customize-trigger:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.has-wallpaper .customize-trigger {
+  background: rgba(20, 20, 24, 0.58);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+  backdrop-filter: blur(12px);
+}
+
+.has-wallpaper .customize-trigger:hover {
+  background: rgba(28, 28, 34, 0.78);
+}
+
+/* Customizer Panel */
 .bg-panel {
   position: fixed;
   right: 22px;
-  bottom: 60px;
-  width: 316px;
+  bottom: 62px;
+  width: 356px;
+  max-height: min(78vh, 620px);
   padding: 14px;
   border-radius: 12px;
   background: var(--bg-overlay);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.44);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -483,6 +670,82 @@
   color: var(--text-primary);
 }
 
+.cust-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.cust-pane {
+  display: none;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.cust-pane.active {
+  display: flex;
+}
+
+.cust-section-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.cust-val {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+
+.style-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.style-picker-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.style-opt {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.style-opt:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.style-opt.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.cust-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
 .bg-seg {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -490,6 +753,10 @@
   background: var(--bg-surface);
   padding: 3px;
   border-radius: 8px;
+}
+
+.bg-seg.seg-4 {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .bg-seg button {
@@ -519,7 +786,7 @@
 }
 
 .bg-row input[type="range"] {
-  width: 148px;
+  width: 140px;
   accent-color: var(--accent);
 }
 
@@ -544,7 +811,7 @@
   height: 30px;
   padding: 0 10px;
   border-radius: 7px;
-  border: none;
+  border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 12px;

@@ -962,14 +962,33 @@ def test_v71_systems() -> None:
         finally:
             srv.stop()
         st.close()
-    # 5. Guard against YouTube scroll-jump regression & pythonnet Action[Any]
+    # 5. Guard against YouTube scroll-jump regression, pythonnet Action[Any], updater breakaway & unlimited shortcuts
     from browser.memory_control import YOUTUBE_RAM_DIET_JS
+    from browser.system.updater import UpdateManager
+    import inspect
     assert "content-visibility: auto" in YOUTUBE_RAM_DIET_JS
     assert "gridItems[i].remove()" not in YOUTUBE_RAM_DIET_JS
+    upd_src = inspect.getsource(UpdateManager._spawn_detached)
+    assert "0x01000000" in upd_src  # CREATE_BREAKAWAY_FROM_JOB so KILL_ON_JOB_CLOSE never kills updater
     for py_file in (Path(__file__).resolve().parent.parent / "browser").rglob("*.py"):
         src = py_file.read_text(encoding="utf-8", errors="ignore")
         assert "Action[Any]" not in src, f"Forbidden pythonnet Action[Any] in {py_file}"
 
+    with tempfile.TemporaryDirectory() as td:
+        st_nt = BrowserStorage(str(Path(td) / "nt.db"))
+        for i in range(25):
+            st_nt.add_shortcut(f"Site {i}", f"https://site{i}.example.com")
+        assert len(st_nt.get_shortcuts()) >= 25
+        upd_nt = st_nt.update_settings({
+            "newtab_tile_style": "circle",
+            "newtab_grid_cols": 8,
+            "newtab_tile_size": "lg",
+            "newtab_tile_opacity": 40,
+            "newtab_search_style": "pill",
+            "newtab_align": "top",
+        })
+        assert upd_nt["newtab_tile_style"] == "circle" and upd_nt["newtab_grid_cols"] == 8
+        st_nt.close()
 
 if __name__ == "__main__":
     test_url_helpers()

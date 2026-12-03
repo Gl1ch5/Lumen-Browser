@@ -7,6 +7,8 @@
     bgVideo: document.getElementById('bgVideo'),
     bgImage: document.getElementById('bgImage'),
     bgScrim: document.getElementById('bgScrim'),
+    homeTop: document.getElementById('homeTop'),
+    searchWrap: document.getElementById('searchWrap'),
     clockBlock: document.getElementById('clockBlock'),
     clockTime: document.getElementById('clockTime'),
     clockDate: document.getElementById('clockDate'),
@@ -45,18 +47,27 @@
     'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
   ];
 
+  let clockTimer = null;
+
   function updateClock() {
     const d = new Date();
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
-    els.clockTime.textContent = `${hh}:${mm}`;
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    const showSec = !!settings.newtab_clock_seconds;
+    els.clockTime.textContent = showSec ? `${hh}:${mm}:${ss}` : `${hh}:${mm}`;
     const isEn = (window.LumenI18n && window.LumenI18n.getLang() === 'en');
     els.clockDate.textContent = isEn
       ? `${DAYS_EN[d.getDay()]}, ${MONTHS_EN[d.getMonth()]} ${d.getDate()}`
       : `${DAYS_RU[d.getDay()]}, ${d.getDate()} ${MONTHS_RU[d.getMonth()]}`;
   }
-  updateClock();
-  setInterval(updateClock, 15000);
+
+  function resetClockInterval() {
+    if (clockTimer) clearInterval(clockTimer);
+    updateClock();
+    clockTimer = setInterval(updateClock, settings.newtab_clock_seconds ? 1000 : 15000);
+  }
+  resetClockInterval();
 
   // ---- Ultra-Lightweight Ambient Canvas (auto-pauses when tab hidden) ----
   let ambientRaf = 0;
@@ -127,6 +138,9 @@
 
   // ---- Apply Wallpaper State ----
   function applyBackgroundUI() {
+    if (window.LumenNewTabCustomizer) {
+      window.LumenNewTabCustomizer.applyLayout(settings, els);
+    }
     const mode = settings.newtab_bg_mode || 'clean';
     const dim = Math.max(0, Math.min(80, Number(settings.newtab_bg_dim ?? 40)));
     const blur = Math.max(0, Math.min(20, Number(settings.newtab_bg_blur ?? 0)));
@@ -322,10 +336,10 @@
       els.shortcutsGrid.appendChild(tile);
     });
 
-    if (items.length < 12) {
+    if (settings.newtab_show_add_btn !== false) {
       const addTile = document.createElement('button');
       addTile.type = 'button';
-      addTile.className = 'shortcut-tile';
+      addTile.className = 'shortcut-tile shortcut-add-tile';
       addTile.innerHTML = `<div class="shortcut-icon">${PLUS_SVG}</div><div class="shortcut-label">${LumenPage.esc(LumenPage.t('home.add', 'Добавить'))}</div>`;
       addTile.addEventListener('click', () => {
         els.addForm.classList.add('open');
@@ -493,6 +507,20 @@
     ntDismissDef.addEventListener('click', async () => {
       await savePatch({ default_browser_prompt_dismissed: true });
       document.getElementById('defaultBrowserBar').hidden = true;
+    });
+  }
+
+  if (window.LumenNewTabCustomizer) {
+    window.LumenNewTabCustomizer.init({
+      getSettings: () => settings,
+      savePatch,
+      onShortcutsChange: loadShortcuts,
+      onClockRefresh: resetClockInterval,
+      onOpenAddForm: () => {
+        els.bgPanel.hidden = true;
+        els.addForm.classList.add('open');
+        els.scTitle.focus();
+      },
     });
   }
 

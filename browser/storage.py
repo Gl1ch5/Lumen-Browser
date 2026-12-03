@@ -63,6 +63,22 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "newtab_bg_dim": 40,       # 0..80 darkening overlay %
     "newtab_bg_blur": 0,       # 0..24 px blur
     "newtab_show_clock": True,
+    "newtab_clock_seconds": False,
+    "newtab_clock_size": 64,
+    "newtab_show_date": True,
+    "newtab_show_search": True,
+    "newtab_search_style": "rounded",  # "rounded" | "pill" | "square" | "minimal"
+    "newtab_show_top_nav": True,
+    "newtab_show_shortcuts": True,
+    "newtab_show_labels": True,
+    "newtab_show_add_btn": True,
+    "newtab_tile_style": "rounded",    # "rounded" | "circle" | "square" | "card" | "transparent" | "compact"
+    "newtab_tile_size": "md",          # "sm" | "md" | "lg" | "xl"
+    "newtab_grid_cols": 0,             # 0 = auto, else 4..12
+    "newtab_grid_gap": 10,             # 4..28 px
+    "newtab_tile_opacity": 100,        # 0..100 %
+    "newtab_align": "center",          # "top" | "center" | "bottom"
+    "newtab_max_width": 720,           # 480..1280 px
     "ai_api_base": "https://api.openai.com/v1",
     "ai_api_key": "",
     "ai_model": "",

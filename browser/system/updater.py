@@ -270,6 +270,25 @@ class UpdateManager:
         threading.Thread(target=_worker, name="LumenUpdateDownload", daemon=True).start()
         return self.get_status()
 
+    @staticmethod
+    def _spawn_detached(cmd: list[str]) -> None:
+        """Spawn an updater process outside Lumen's KILL_ON_JOB_CLOSE Job Object so it survives app exit."""
+        CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+        CREATE_NEW_PROCESS_GROUP = 0x00000200
+        CREATE_NO_WINDOW = 0x08000000
+        DETACHED_PROCESS = 0x00000008
+        preferred_flags = (
+            CREATE_BREAKAWAY_FROM_JOB
+            | CREATE_NEW_PROCESS_GROUP
+            | CREATE_NO_WINDOW
+            | DETACHED_PROCESS
+        )
+        fallback_flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS
+        try:
+            subprocess.Popen(cmd, creationflags=preferred_flags, close_fds=True)
+        except OSError:
+            subprocess.Popen(cmd, creationflags=fallback_flags, close_fds=True)
+
     def apply_downloaded_update(self, silent: bool = True, relaunch: bool = True) -> dict[str, Any]:
         """Spawn a detached silent updater to swap binaries after this process exits."""
         with self._lock:
@@ -281,7 +300,6 @@ class UpdateManager:
             return {"ok": False, "error": "Файл обновления не загружен"}
 
         pid = os.getpid()
-        flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
 
         if kind == "setup_exe":
             args = [str(dl_path), "--update", f"--wait-pid={pid}"]
@@ -291,7 +309,7 @@ class UpdateManager:
                 args.append("--launch")
             if getattr(sys, "frozen", False):
                 args.append(f"--dir={Path(sys.executable).resolve().parent}")
-            subprocess.Popen(args, creationflags=flags, close_fds=True)
+            self._spawn_detached(args)
             return {"ok": True, "mode": "setup_exe", "should_exit": True}
 
         if not getattr(sys, "frozen", False):
@@ -300,38 +318,101 @@ class UpdateManager:
         current_exe = Path(sys.executable).resolve()
         install_dir = current_exe.parent
         helper_ps = self.updates_dir / "apply_update.ps1"
+        staging_dir = self.updates_dir / "staging"
+        log_file = self.updates_dir / "apply_update.log"
+
+        def _psq(p: Path) -> str:
+            return str(p).replace("'", "''")
+
+        relaunch_line = (
+            f"Start-Process -FilePath '{_psq(current_exe)}' -WorkingDirectory '{_psq(install_dir)}'"
+            if relaunch
+            else ""
+        )
 
         if kind in ("delta_zip", "update_zip"):
-            script = f"""
-$ErrorActionPreference = 'SilentlyContinue'
+            script = f"""$ErrorActionPreference = 'Continue'
+$logPath = '{_psq(log_file)}'
+function Log($m) {{ Add-Content -Path $logPath -Value ("[" + (Get-Date -Format 's') + "] " + $m) -ErrorAction SilentlyContinue }}
+Log "Starting zip update pid={pid}"
+
 $pidToWait = {pid}
+$installDir = '{_psq(install_dir)}'
+$zipPath = '{_psq(dl_path)}'
+$staging = '{_psq(staging_dir)}'
+
 for ($i = 0; $i -lt 120; $i++) {{
-    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
+    $alive = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
+    if (-not $alive) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
-Start-Sleep -Milliseconds 400
-Expand-Archive -Path '{str(dl_path).replace("'", "''")}' -DestinationPath '{str(install_dir).replace("'", "''")}' -Force
-Remove-Item -Path '{str(dl_path).replace("'", "''")}' -Force -ErrorAction SilentlyContinue
-{f"Start-Process -FilePath '{str(current_exe).replace(chr(39), chr(39)*2)}'" if relaunch else ""}
+Start-Sleep -Milliseconds 500
+
+try {{
+    if (Test-Path $staging) {{ Remove-Item -Path $staging -Recurse -Force -ErrorAction SilentlyContinue }}
+    New-Item -ItemType Directory -Path $staging -Force | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $staging)
+    Log "Extracted zip to staging"
+
+    $files = Get-ChildItem -Path $staging -Recurse -File
+    foreach ($f in $files) {{
+        $rel = $f.FullName.Substring($staging.Length).TrimStart('\\', '/')
+        $dst = Join-Path $installDir $rel
+        $dstDir = Split-Path -Parent $dst
+        if ($dstDir -and -not (Test-Path $dstDir)) {{
+            New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+        }}
+        $copied = $false
+        for ($try = 0; $try -lt 10; $try++) {{
+            try {{
+                Copy-Item -Path $f.FullName -Destination $dst -Force -ErrorAction Stop
+                $copied = $true
+                break
+            }} catch {{
+                Start-Sleep -Milliseconds 400
+            }}
+        }}
+        if (-not $copied) {{ Log "FAILED copying $rel" }}
+    }}
+    Log "Copied $($files.Count) files into $installDir"
+    Remove-Item -Path $staging -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $zipPath -Force -ErrorAction SilentlyContinue
+}} catch {{
+    Log ("ERROR: " + $_.Exception.Message)
+}}
+
+Log "Relaunching browser"
+{relaunch_line}
 """
         else:
-            # Portable single EXE atomic replace
-            script = f"""
-$ErrorActionPreference = 'SilentlyContinue'
+            # Portable single EXE atomic replace with retry
+            script = f"""$ErrorActionPreference = 'Continue'
+$logPath = '{_psq(log_file)}'
+function Log($m) {{ Add-Content -Path $logPath -Value ("[" + (Get-Date -Format 's') + "] " + $m) -ErrorAction SilentlyContinue }}
+Log "Starting portable EXE update pid={pid}"
+
 $pidToWait = {pid}
 for ($i = 0; $i -lt 120; $i++) {{
     if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
-Start-Sleep -Milliseconds 400
-Copy-Item -Path '{str(dl_path).replace("'", "''")}' -Destination '{str(current_exe).replace("'", "''")}' -Force
-Remove-Item -Path '{str(dl_path).replace("'", "''")}' -Force -ErrorAction SilentlyContinue
-{f"Start-Process -FilePath '{str(current_exe).replace(chr(39), chr(39)*2)}'" if relaunch else ""}
+Start-Sleep -Milliseconds 500
+
+for ($try = 0; $try -lt 10; $try++) {{
+    try {{
+        Copy-Item -Path '{_psq(dl_path)}' -Destination '{_psq(current_exe)}' -Force -ErrorAction Stop
+        Remove-Item -Path '{_psq(dl_path)}' -Force -ErrorAction SilentlyContinue
+        Log "Portable EXE replaced"
+        break
+    }} catch {{
+        Start-Sleep -Milliseconds 400
+    }}
+}}
+{relaunch_line}
 """
-        helper_ps.write_text(script, encoding="utf-8")
-        subprocess.Popen(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper_ps)],
-            creationflags=flags,
-            close_fds=True,
+        helper_ps.write_text(script, encoding="utf-8-sig")
+        self._spawn_detached(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper_ps)]
         )
         return {"ok": True, "mode": kind or "portable_exe", "should_exit": True}

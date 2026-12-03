@@ -26,10 +26,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_active_tabs": 4,      # auto-discard oldest beyond N live tabs
     "ram_saver_mode": "aggressive",  # "aggressive" | "balanced" | "off"
     "youtube_ram_diet": True,  # strip YouTube ambient blur, hover previews & telemetry bloat
+    "protect_video_tabs": True,  # never discard tabs with loaded/buffered video
+    "tab_freeze_snapshot": True,  # capture lightweight JPEG preview for 0ms visual restore of discarded tabs
     "instant_cache_enabled": True,   # compressed disk theme & snapshot cache (seamless load)
     "bar_height_override": 0,  # 0 = default (34px / 36px oneui), else 28..52 px
     "adblock_enabled": False,  # optional tracker/ad blocker
     "sponsorblock_enabled": True,  # built-in YouTube SponsorBlock
+    "sponsorblock_categories": ["sponsor", "selfpromo", "interaction", "intro", "outro", "music_offtopic", "poi_highlight"],
+    "sponsorblock_show_bar": True,
+    "sponsorblock_show_notice": True,
+    "sponsorblock_mute_segments": True,
+    "sponsorblock_skips_count": 0,
+    "sponsorblock_seconds_saved": 0,
     "proxy_enabled": False,    # built-in proxy router on/off
     "proxy_type": "socks5",    # "http" | "https" | "socks4" | "socks5"
     "proxy_host": "",          # upstream proxy host/IP
@@ -65,6 +73,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sync_vault_key_dpapi": "",
     "default_browser_prompt_dismissed": False,
     "ui_lang": "ru",           # "ru" | "en" (extensible)
+    "app_icon": "default",     # built-in preset id or "custom"
 }
 
 SEARCH_ENGINES: dict[str, str] = {

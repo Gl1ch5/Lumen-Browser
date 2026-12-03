@@ -381,26 +381,27 @@
 
   // ---- 6. Proxy Quick Popover ----
   function renderProxy(data) {
+    const t = (k, f) => (window.LumenI18n ? window.LumenI18n.t(k, f) : (f || k));
     const enabled = !!data.enabled;
     const configured = !!data.configured;
     const activeHost = data.activeHost || '';
-    const activeBypassed = !!data.activeBypassed;
+    const activeWhitelisted = !!(data.activeWhitelisted ?? data.activeBypassed);
     const serverLabel = configured
       ? `${String(data.type || 'socks5').toUpperCase()} · ${data.host}:${data.port}`
-      : 'No proxy server configured';
+      : (t('tools.proxy', 'Прокси') === 'Прокси' ? 'Прокси-сервер не настроен' : 'No proxy server configured');
 
     const siteBlock = activeHost ? `
       <div class="proxy-card">
         <span class="proxy-host-label" title="${escHtml(activeHost)}">${escHtml(activeHost)}</span>
-        <span class="proxy-state-tag ${activeBypassed ? 'bypassed' : ''}">
-          ${!enabled || !configured ? 'Direct' : activeBypassed ? 'Bypassed' : 'Proxied'}
+        <span class="proxy-state-tag ${activeWhitelisted ? 'bypassed' : ''}">
+          ${activeWhitelisted ? escHtml(t('tools.proxy_whitelisted', 'В белом списке')) : (!enabled || !configured ? escHtml(t('tools.proxy_direct', 'Напрямую')) : escHtml(t('tools.proxy_proxied', 'Через прокси')))}
         </span>
       </div>
     ` : '';
 
     const bypassBtn = activeHost ? `
       <button class="proxy-action-btn" id="btnToggleBypassHost">
-        ${activeBypassed ? `Route ${escHtml(activeHost)} via proxy` : `Bypass proxy for ${escHtml(activeHost)}`}
+        ${escHtml(activeWhitelisted ? t('tools.proxy_wl_remove', 'Удалить из белого списка прокси') : t('tools.proxy_wl_add', 'В белый список прокси'))} (${escHtml(activeHost)})
       </button>
     ` : '';
 
@@ -408,15 +409,15 @@
       <div class="proxy-popover">
         <div class="proxy-head">
           <div class="proxy-title-group">
-            <div class="proxy-title">Proxy</div>
+            <div class="proxy-title">${escHtml(t('tools.proxy', 'Прокси'))}</div>
             <div class="proxy-sub">${escHtml(serverLabel)}</div>
           </div>
-          <button type="button" id="btnProxySwitch" class="proxy-switch ${enabled ? 'on' : ''}" role="switch" aria-checked="${enabled}" ${configured ? '' : 'title="Configure proxy in Settings first"'}></button>
+          <button type="button" id="btnProxySwitch" class="proxy-switch ${enabled ? 'on' : ''}" role="switch" aria-checked="${enabled}" ${configured ? '' : 'title="Настройте прокси в параметрах"'}></button>
         </div>
         ${siteBlock}
         <div class="proxy-actions">
           ${bypassBtn}
-          <button class="proxy-action-btn ${!configured ? 'primary' : ''}" id="btnOpenProxySettings">Proxy settings</button>
+          <button class="proxy-action-btn ${!configured ? 'primary' : ''}" id="btnOpenProxySettings">${escHtml(t('tools.proxy_settings', 'Настройки прокси'))}</button>
         </div>
       </div>
     `;
@@ -465,15 +466,24 @@
 
     const pxActive = !!px.enabled && !!px.configured;
     const pxHost = px.activeHost || '';
-    const pxBypassed = pxActive && !!pxHost && !!px.activeBypassed;
-    const bypassLabel = pxBypassed ? `Route ${pxHost} via proxy` : `Bypass proxy for ${pxHost}`;
-    const bypassRow = pxHost ? `
-        <button class="menu-item" data-tool="toggle_bypass_host">
-          <span class="menu-icon">${I(pxBypassed ? 'proxy' : 'proxyBypass')}</span>
+    const pxWhitelisted = !!pxHost && !!(px.activeWhitelisted ?? px.activeBypassed);
+    const bypassLabel = pxWhitelisted
+      ? t('tools.proxy_wl_remove', 'Удалить из белого списка прокси')
+      : t('tools.proxy_wl_add', 'В белый список прокси');
+    const bypassSub = !pxHost
+      ? t('tools.proxy_site_only', 'Только на сайтах')
+      : pxWhitelisted
+        ? t('tools.proxy_whitelisted', 'В белом списке')
+        : pxActive
+          ? t('tools.proxy_proxied', 'Через прокси')
+          : t('tools.proxy_direct', 'Напрямую');
+    const bypassRow = `
+        <button class="menu-item ${pxWhitelisted ? 'ctx-accent-item' : ''}" data-tool="toggle_bypass_host" ${pxHost ? '' : 'disabled'} title="${escHtml(pxHost)}">
+          <span class="menu-icon">${I(pxWhitelisted ? 'proxyBypass' : 'proxy')}</span>
           <span class="menu-label">${escHtml(bypassLabel)}</span>
-          <span class="menu-sub">${!pxActive ? 'Direct' : pxBypassed ? 'Bypassed' : 'Proxied'}</span>
+          <span class="menu-sub">${escHtml(bypassSub)}</span>
         </button>
-    ` : '';
+    `;
 
     root.innerHTML = `
       <div class="tools-popover">

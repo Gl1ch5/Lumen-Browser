@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING, Any
 
 import System.Windows.Forms as WinForms
 from System import Action
-from System.Threading.Tasks import TaskScheduler
+from System.Collections.Generic import List as ClrList
+from System.Threading.Tasks import Task, TaskScheduler
+import Microsoft.Web.WebView2.Core as WVCore
 
 from ..chrome_parity.reader_mode import READER_MODE_TOGGLE_JS
 from ..chrome_parity.screenshot import capture_tab_screenshot_png
 from ..context_menu import execute_page_context_cmd
-from ..proxy import add_host_to_blacklist, extract_host, remove_host_from_blacklist
+from ..proxy import ProxyRuleSet, add_host_to_blacklist, extract_host, remove_host_from_blacklist
 from ..storage import normalize_input_to_url
 from ..tools_features import (
     PIP_TOGGLE_JS,
@@ -452,7 +454,7 @@ def collect_active_cookies(app: "BrowserApp", callback: Any) -> None:
             callback(items, url)
 
         task.ContinueWith(
-            Action[Any](_done),
+            Action[Task[ClrList[WVCore.CoreWebView2Cookie]]](_done),
             TaskScheduler.FromCurrentSynchronizationContext(),
         )
     except Exception:
@@ -499,7 +501,7 @@ def clear_active_site_cookies(app: "BrowserApp") -> None:
                 open_cookie_extractor(app)
 
         task.ContinueWith(
-            Action[Any](_del),
+            Action[Task[ClrList[WVCore.CoreWebView2Cookie]]](_del),
             TaskScheduler.FromCurrentSynchronizationContext(),
         )
     except Exception:
@@ -517,11 +519,26 @@ def execute_proxy_cmd(app: "BrowserApp", cmd: str, msg: dict[str, Any]) -> None:
             host = extract_host(app.active_tab.url)
         if host:
             bl = str(app.settings.get("proxy_blacklist", "") or "")
-            currently = app.proxy_router.is_host_bypassed(host)
+            explicit_rules = ProxyRuleSet(bl, bypass_local=False)
+            currently = explicit_rules.is_bypassed(host)
             new_bl = remove_host_from_blacklist(bl, host) if currently else add_host_to_blacklist(bl, host)
             app.apply_updated_settings(app.storage.update_settings({"proxy_blacklist": new_bl}))
             app._post_to_overlay({"type": "proxy_update", **app.get_proxy_state()})
-            if app.active_tab and not app.active_tab.is_internal():
+            lang = str(app.settings.get("ui_lang", "ru") or "ru")
+            if currently:
+                toast_msg = (
+                    f"{host} удалён из белого списка прокси"
+                    if lang == "ru"
+                    else f"Removed {host} from proxy whitelist"
+                )
+            else:
+                toast_msg = (
+                    f"{host} добавлен в белый список прокси (без прокси)"
+                    if lang == "ru"
+                    else f"Added {host} to proxy whitelist (direct)"
+                )
+            app.show_page_toast(toast_msg)
+            if app.settings.get("proxy_enabled") and app.active_tab and not app.active_tab.is_internal():
                 app.active_tab.reload()
     elif cmd == "open_settings":
         app.dismiss_overlay()
@@ -603,11 +620,17 @@ def handle_http_action(app: "BrowserApp", action: str, payload: dict[str, Any]) 
     if action == "free_memory":
         app.ui_invoke(app.free_memory_now)
         return True
+    if action == "app_icon_changed":
+        app.ui_invoke(app.window_manager.broadcast_app_icon)
+        return True
     if action == "clear_browsing_data":
         app.ui_invoke(lambda: app.clear_browsing_data(payload))
         return True
     if action == "clear_page_cache":
         app.page_cache.clear()
+        return True
+    if action == "clear_tab_snapshots":
+        app.window_manager.memory_control.clear_snapshots()
         return True
     if action == "mods_changed":
         app.ui_invoke(app.apply_mods_live)

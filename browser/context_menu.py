@@ -62,19 +62,24 @@ CONTEXT_MENU_PROBE_JS = r"""
 
       for (const el of stack) {
         if (!el) continue;
-        if (el.tagName === 'VIDEO') {
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'VIDEO') {
           mediaKind = 'video';
           mediaSrc = el.currentSrc || el.src || '';
           isPaused = !!el.paused;
           break;
         }
-        if (el.tagName === 'CANVAS') {
+        if (tag === 'CANVAS') {
           mediaKind = 'canvas';
           break;
         }
-        if (el.tagName === 'IMG') {
+        if (tag === 'IMG') {
           mediaKind = 'image';
           mediaSrc = el.currentSrc || el.src || '';
+          break;
+        }
+        if (tag === 'SVG') {
+          mediaKind = 'svg';
           break;
         }
       }
@@ -217,7 +222,7 @@ def handle_context_menu_requested(tab: "BrowserTab", args: Any) -> None:
             "hasSelection": has_sel and bool(sel_text.strip()),
             "selectionText": sel_text.strip()[:280],
             "isEditable": is_editable,
-            "hasMedia": media_kind in ("image", "video", "canvas") or kind in ("image", "video"),
+            "hasMedia": media_kind in ("image", "video", "canvas", "svg") or kind in ("image", "video"),
             "mediaKind": media_kind or ("video" if kind == "video" else "image" if kind == "image" else ""),
             "mediaSrc": media_src,
             "isPaused": bool(p.get("isPaused", False)),

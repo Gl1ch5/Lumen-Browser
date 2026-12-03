@@ -195,8 +195,8 @@ class OverlayController:
                 x = top_left.X + root_w - w - int(10 * scale)
             y = top_left.Y + int(4 * scale)
         elif mode == "tools":
-            w = int(292 * scale)
-            h = int(430 * scale)
+            w = int(316 * scale)
+            h = int(450 * scale)
             ax = (anchor or {}).get("x")
             if ax is not None:
                 x = max(top_left.X + int(8 * scale), min(top_left.X + int(ax * scale) - w + int(32 * scale), top_left.X + root_w - w - int(10 * scale)))

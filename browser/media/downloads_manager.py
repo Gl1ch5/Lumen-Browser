@@ -232,6 +232,34 @@ class DownloadsManager:
         _sync_state()
         return dl_id
 
+    def record_completed_file(
+        self,
+        filename: str,
+        filepath: str,
+        url: str = "",
+    ) -> str:
+        """Record a browser-generated file (saved JPEG, screenshot, etc.) in Downloads history."""
+        dl_id = uuid.uuid4().hex[:10]
+        now = time.time()
+        try:
+            size = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
+        except Exception:
+            size = 0
+        self.storage.upsert_download(
+            dl_id=dl_id,
+            url=url,
+            filename=filename,
+            filepath=filepath,
+            total_bytes=size,
+            received_bytes=size,
+            state="completed",
+            started_at=now,
+            finished_at=now,
+        )
+        with self._lock:
+            self.has_recent = True
+        return dl_id
+
     def reconcile_stale_downloads(self) -> None:
         """Fix any download rows stuck in 'in_progress' when the live op already finished or app restarted."""
         rows = self.storage.get_downloads(60)

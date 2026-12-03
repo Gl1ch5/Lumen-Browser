@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from System import Action
 from System.IO import FileMode, FileStream
-from System.Threading.Tasks import TaskScheduler
+from System.Threading.Tasks import Task, TaskScheduler
 import Microsoft.Web.WebView2.Core as WVCore
 
 from ..paths import get_default_downloads_dir
@@ -45,26 +45,14 @@ def capture_tab_screenshot_png(tab: "BrowserTab") -> None:
                 tab.app.show_page_toast("Не удалось сохранить скриншот")
                 return
             try:
-                size = os.path.getsize(target) if os.path.isfile(target) else 0
-                now = time.time()
-                tab.app.storage.upsert_download(
-                    f"shot_{int(now * 1000)}",
-                    tab.url,
-                    fname,
-                    target,
-                    size,
-                    size,
-                    "completed",
-                    now,
-                    now,
-                )
-                tab.app.downloads_manager.has_recent = True
-                tab.app.emit_state()
-                tab.app.show_page_toast(f"Скриншот сохранён: {fname}")
+                tab.app.downloads_manager.record_completed_file(fname, target, tab.url)
+                tab.app.window_manager.broadcast_state()
+                tab.app.window_manager.broadcast_downloads_overlay()
+                tab.app.show_page_toast(f"Скриншот сохранён в загрузки: {fname}")
             except Exception:
                 logger.exception("Failed recording screenshot download")
 
-        task.ContinueWith(Action[Any](_done), TaskScheduler.FromCurrentSynchronizationContext())
+        task.ContinueWith(Action[Task](_done), TaskScheduler.FromCurrentSynchronizationContext())
     except Exception:
         logger.exception("CapturePreviewAsync failed")
         tab.app.show_page_toast("Ошибка создания скриншота")

@@ -52,14 +52,14 @@ Lumen Browser is a lightweight, single-row Chromium desktop browser for Windows 
 - **Browser Task Manager (`Shift+Esc`, `lumen://taskmanager`)**: displays total process-tree RAM, window/process count, and every tab with one-click *Focus*, *Discard (0 MB)*, *Close*, and *Free Memory*.
 - **Viewport Screenshot (PNG)**: saves the active page viewport directly to Downloads via `CapturePreviewAsync`.
 
-### 6. Single-Row UI, RAM Optimizer, Proxy, Translator, AI Agent & Mods
+### 6. Custom App Icons, Modular Memory Control, SponsorBlock, Proxy, Translator & AI Agent
+- **Custom App Icon (`Settings -> App Icon`)**: choose from 8 built-in Lumen Browser icon variants (*Classic*, *Obsidian Gold*, *Paper Light*, *Cobalt*, *Emerald*, *Crimson*, *Ultraviolet*, *Monochrome*) or upload any `.png` / `.ico` / `.webp` / `.svg` file (even disguise Lumen as another browser); updates window, Windows Taskbar (`WM_SETICON`), and Start Menu / Desktop shortcuts immediately without restart.
+- **Modular Memory Control (`browser/memory_control/`)**: lazy tab restoration (`0 MB` until clicked), automatic `TrySuspendAsync` sleeping, deep tab disposal, **Video/Media Guard** (never discards background tabs with loaded or buffered `<video>` so playback/buffer is never lost), **Instant Freeze-Snapshots** (silently captures lightweight JPEG previews of tabs and displays them at `0 ms` on return with seamless live swap once loaded), scroll-safe YouTube RAM Diet (`content-visibility: auto`, zero scroll jump-back), and `EmptyWorkingSet` trimming.
+- **Rebuilt YouTube SponsorBlock (`browser/extensions/sponsorblock.py`)**: powered by the official `ajayyy/SponsorBlock` privacy-preserving SHA-256 hash-prefix API (`sponsor.ajay.app`), with per-category toggles (`sponsor`, `selfpromo`, `interaction`, `intro`, `outro`, `preview`, `music_offtopic`, `filler`, `poi_highlight`), colored segment markers on YouTube's timeline, interactive Skip Notice with 1-click Undo, auto-mute for `mute` segments, highlight jump pill, and persistent saved-time telemetry.
+- **Built-in Async Proxy Router & 1-Click Whitelist**: HTTP, HTTPS, SOCKS4/4a, and SOCKS5 on `127.0.0.1` with instant toggling, wildcard/CIDR rules, immediate drop of mismatched tunnels, and a dedicated **Add to / Remove from proxy whitelist** toggle right inside the *Tools* menu.
 - **34px Single-Row Chrome & 3 Built-in Themes**: Fluent UI (Windows 11 Mica default), macOS, and One UI in Dark/Light modes, with adaptive site tinting, pre-paint auto-dark for bright websites (0ms zlib disk cache), website font mode, and themed custom scrollbars.
-- **Low-RAM Engine**: lazy tab restoration (`0 MB` until clicked), automatic `TrySuspendAsync` tab sleeping, deep tab disposal, YouTube RAM Diet (strips ambient blur/previews/telemetry), `EmptyWorkingSet` trimming, and disabled `BackForwardCache`.
-- **Built-in Async Proxy Router**: HTTP, HTTPS, SOCKS4/4a, and SOCKS5 on `127.0.0.1` with instant toggling, wildcard/CIDR bypass rules, and immediate drop of mismatched tunnels.
-- **Custom Context Menu, Instant JPG Save & Free Translator**: right-click any image or paused/playing video frame (including YouTube) to save directly as `.jpg`; translate full pages or selected text with a per-domain exclusion list.
-- **1-Click Chrome Migration (`chrome-extension/`)**: Manifest V3 extension transfers active cookies/sessions (including `HttpOnly`/`Secure`/`__Host-`), open tabs, bookmarks, shortcuts, and history directly to Lumen Browser over localhost.
-- **Streaming AI Settings Agent & Native In-Process Mods**: configure themes, layout, proxy, and custom CSS/JS mods using natural language via any OpenAI-compatible API with `/models` discovery and offline command fallback.
-- **Custom Home Screen (`lumen://newtab`)**: clean, animated ambient canvas, or custom MP4/WebM video and photo wallpapers with dim/blur sliders and automatic background pause.
+- **Custom Context Menu, Instant JPG Save & Free Translator**: right-click any image, canvas, SVG, or paused/playing video frame (including YouTube) to save directly as `.jpg` into Downloads; translate full pages or selected text with a per-domain exclusion list.
+- **1-Click Chrome Migration (`chrome-extension/`), Streaming AI Agent & Mods**: Manifest V3 extension for Chrome cookies/tabs/bookmarks/history, natural-language AI settings/mod agent, native CSS/JS mods, and custom MP4/WebM video wallpapers on `lumen://newtab`.
 
 ## Keyboard Shortcuts
 
@@ -94,14 +94,15 @@ Lumen Browser/
 │   ├── storage.py               # Thread-safe SQLite storage (settings, history, bookmarks, downloads, session)
 │   ├── sync_client.py           # Account sync client (settings, bookmarks, history, E2E password vault)
 │   ├── proxy.py                 # In-process async HTTP/HTTPS/SOCKS4/SOCKS5 router & bypass rules
-│   ├── memory.py                # Process-tree RAM measurement & tracker domain filter
-│   ├── ram_optimizer.py         # Working-set trimming, YouTube RAM diet & deep tab discard
+│   ├── memory_control/          # Modular low-RAM engine (metrics, flags, video guard, freeze-snapshots, controller)
+│   ├── extensions/
+│   │   └── sponsorblock.py      # Native SponsorBlock (hash-prefix API, timeline markers, undo notice, mute/poi)
 │   ├── page_cache.py            # Zlib-compressed 0ms adaptive theme & snapshot disk cache
 │   ├── mods.py                  # In-process UI & page CSS/JS mod engine
 │   ├── settings_agent.py        # Streaming OpenAI-compatible AI settings/mod agent
 │   ├── translator.py            # Built-in page & selection translator with blacklist
 │   ├── context_menu.py          # Custom WebView2 right-click menu dispatcher
-│   ├── media_save.py            # Instant image/video frame JPG capture
+│   ├── media_save.py            # Instant image/video/canvas/SVG JPG capture into Downloads
 │   ├── chrome_import.py         # Local Chrome profile & cookies.json/cookies.txt importer
 │   ├── extension_bridge.py      # Localhost bridge for the Chrome Sync MV3 extension
 │   ├── win32_window.py          # Native Win32 frameless WndProc, DWM styling & popup focus safety
@@ -111,6 +112,7 @@ Lumen Browser/
 │   │   ├── commands.py          # Chrome, overlay, menu, tools & HTTP action dispatchers
 │   │   └── window_manager.py    # Multi-window coordinator, shared env & tab tear-off
 │   ├── system/                  # Windows OS integration & updates
+│   │   ├── app_icon.py          # 8 preset icons, custom PNG/ICO converter, live WM_SETICON & shortcut sync
 │   │   ├── win32_process.py     # AppUserModelID & Job Object (Task Manager RAM grouping)
 │   │   ├── windows_integration.py # HKCU default browser registration, shortcuts & autostart
 │   │   ├── updater.py           # GitHub Releases checker & delta/silent updater
@@ -119,6 +121,8 @@ Lumen Browser/
 │   │   └── passwords.py         # DPAPI local vault, AES-256-GCM sync, generator & autofill JS
 │   ├── media/
 │   │   ├── downloads_manager.py # Live speed/ETA, file classification & preview metadata
+│   │   ├── favicon_cache.py     # Persistent local domain favicon cache
+│   │   ├── wallpaper_cache.py   # Local video/image wallpaper cache
 │   │   └── crash_recovery.py    # Scroll/form state tracker & ProcessFailed recovery
 │   └── chrome_parity/
 │       ├── permissions.py       # Per-site permissions SQLite store & WebView2 handler
@@ -196,11 +200,12 @@ python tests/test_hidden_gui.py exe
    - **Диспетчер задач браузера (`Shift+Esc`, `lumen://taskmanager`)**: общий расход ОЗУ и управление каждой вкладкой (*Перейти*, *Выгрузить 0 МБ*, *Закрыть*).
    - **Скриншот страницы в PNG** в один клик из меню *Инструменты*.
 
-6. **Темы, оптимизация ОЗУ, встроенный прокси, переводчик, AI-агент и моды**:
-   - 3 встроенные темы (**Fluent UI**, **macOS**, **One UI**), адаптивная окраска под сайт и авто-тёмная тема для светлых сайтов с 0ms дисковым кэшем.
-   - Агрессивная экономия ОЗУ: ленивое восстановление вкладок (`0 МБ` до клика), авто-сон, глубокая выгрузка, YouTube RAM Diet, сжатие рабочего набора.
-   - Встроенный асинхронный прокси-роутер (HTTP/HTTPS/SOCKS4/SOCKS5) с мгновенным обходом по доменам, маскам и CIDR.
-   - Кастомное меню по ПКМ с мгновенным сохранением картинок и кадров видео в `.jpg`, встроенный бесплатный переводчик, перенос из Chrome в 1 клик через расширение `chrome-extension/`, потоковый AI-агент настроек, движок модов CSS/JS и видеообои на главном экране.
+6. **Кастомные иконки, модульный Memory Control, SponsorBlock, прокси, переводчик, AI-агент и моды**:
+   - **Иконка приложения (`Настройки -> Иконка приложения`)**: 8 фирменных вариантов иконки Lumen и загрузка любой своей `.png` или `.ico` — мгновенное применение к окну, панели задач Windows и ярлыкам без перезапуска.
+   - **Модульная система Memory Control (`browser/memory_control/`)**: защита фоновых вкладок с загруженным видео (вкладка не выгружается из ОЗУ, буфер не теряется), мгновенные JPEG-снимки выгруженных вкладок с бесшовной подменой после загрузки, ленивое восстановление (`0 МБ`), авто-сон и YouTube RAM Diet без рывков прокрутки.
+   - **Встроенный YouTube SponsorBlock**: переработан по протоколу `ajayyy/SponsorBlock` (приватный SHA-256 hash-prefix API `sponsor.ajay.app`), с выбором категорий, цветными метками на таймлайне YouTube, кнопкой отмены пропуска (Undo), авто-mute и счётчиком сэкономленного времени.
+   - **Встроенный асинхронный прокси-роутер (HTTP/HTTPS/SOCKS4/SOCKS5)**: кнопка **«В белый список прокси» / «Убрать из белого списка»** прямо в меню *Инструменты* для добавления или удаления текущего сайта в 1 клик.
+   - 3 встроенные темы (**Fluent UI**, **macOS**, **One UI**), адаптивная окраска под сайт, авто-тёмная тема, сохранение любых картинок/кадров видео в `.jpg` прямо в Загрузки, бесплатный переводчик, перенос из Chrome в 1 клик, потоковый AI-агент настроек, движок модов CSS/JS и видеообои на главном экране.
 
 ### Сборка и запуск из исходников
 

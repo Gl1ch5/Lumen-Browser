@@ -14,7 +14,7 @@ from ..chrome_parity.reader_mode import ReadingListManager
 from ..extension_bridge import ExtensionBridgeServer
 from ..media.crash_recovery import CrashRecoveryManager
 from ..media.downloads_manager import DownloadsManager
-from ..memory import get_browser_memory_mb
+from ..memory_control import MemoryControlManager, get_browser_memory_mb
 from ..mods import ModManager
 from ..page_cache import CompressedPageCache
 from ..proxy import LocalProxyRouter
@@ -44,6 +44,7 @@ class WindowManager:
         self.proxy_router.start()
 
         self.page_cache = CompressedPageCache()
+        self.memory_control = MemoryControlManager()
         self.mod_manager = ModManager()
         self.password_manager = PasswordManager(self.storage.db_path)
         self.downloads_manager = DownloadsManager(self.storage)
@@ -120,8 +121,10 @@ class WindowManager:
         sleeping = sum(1 for t in all_tabs if t.is_sleeping)
         discarded = sum(1 for t in all_tabs if t.is_discarded)
         live = total - discarded
+        mc_status = self.memory_control.get_status(self.windows)
         return {
             **mem,
+            **mc_status,
             "windows_count": len(self.windows),
             "tabs_total": total,
             "tabs_live": live,
@@ -130,11 +133,22 @@ class WindowManager:
         }
 
     def broadcast_settings(self, updated: dict[str, Any]) -> None:
+        prev_icon = self.settings.get("app_icon")
         self.settings = updated
         self.proxy_router.update_config(updated)
+        icon_changed = updated.get("app_icon") != prev_icon
         for w in list(self.windows):
             if not w._closing:
                 w._apply_settings_local(updated)
+                if icon_changed:
+                    w.apply_app_icon()
+
+    def broadcast_app_icon(self) -> None:
+        self.settings = self.storage.get_settings()
+        for w in list(self.windows):
+            if not w._closing:
+                w.settings = self.settings
+                w.apply_app_icon()
 
     def broadcast_mods(self) -> None:
         for w in list(self.windows):

@@ -215,6 +215,50 @@ def _run_self_test(app, out_dir: str) -> None:
             if st == 12:
                 capture_form("11_passwords_tab_search", app.overlay_form)
                 app.dismiss_overlay()
+                # Verify App Icon category + live icon switching
+                app.open_or_focus_internal("settings?section=icon")
+                app.apply_updated_settings(app.storage.update_settings({"app_icon": "obsidian"}))
+                report["steps"].append({"stage": "app_icon_live_switch", "app_icon": app.settings.get("app_icon")})
+                state["stage"] = 13
+                return
+
+            if st == 13:
+                capture_form("12_settings_app_icon")
+                app.apply_updated_settings(app.storage.update_settings({"app_icon": "default"}))
+                # Verify Save Media as JPEG end-to-end on a live data-URI image page
+                img_html = (
+                    'data:text/html,<body style="margin:0;background:#111">'
+                    '<canvas id="c" width="240" height="160"></canvas>'
+                    '<script>const ctx=document.getElementById("c").getContext("2d");'
+                    'ctx.fillStyle="#2563eb";ctx.fillRect(0,0,240,160);'
+                    'ctx.fillStyle="#fff";ctx.fillRect(40,40,160,80);</script></body>'
+                )
+                media_tab = app.create_tab(url=img_html, title="MediaTest", activate=True)
+                state["media_tab"] = media_tab
+                state["dl_before"] = len(app.downloads_manager.list_enriched(limit=20))
+                state["stage"] = 14
+                return
+
+            if st == 14:
+                from browser.media_save import save_media_at_point
+                mt = state.get("media_tab")
+                if mt is not None:
+                    save_media_at_point(mt, client_x=80, client_y=60, media_kind="canvas")
+                state["stage"] = 15
+                return
+
+            if st == 15:
+                dl_after = app.downloads_manager.list_enriched(limit=20)
+                jpg_saved = any(str(d.get("filename", "")).endswith(".jpg") and d.get("exists") for d in dl_after)
+                if not jpg_saved:
+                    report["errors"].append("Save media as JPEG did not record an existing .jpg in DownloadsManager")
+                report["steps"].append({"stage": "save_media_jpg", "jpg_saved": jpg_saved, "downloads_count": len(dl_after)})
+                app.open_or_focus_internal("settings?section=privacy")
+                state["stage"] = 16
+                return
+
+            if st == 16:
+                capture_form("13_settings_sponsorblock")
                 app.open_or_focus_internal("taskmanager")
                 # Verify multi-window tear-off on hidden desktop and close the detached window cleanly
                 extra_tab = app.create_tab(url="lumen://downloads", activate=False, lazy=True)

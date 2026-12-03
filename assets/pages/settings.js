@@ -10,8 +10,10 @@
   function selectCategory(cat) {
     navBtns.forEach((b) => b.classList.toggle('active', b.dataset.cat === cat));
     panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === cat));
+    if (cat === 'icon') loadAppIcons();
     if (cat === 'performance') refreshTelemetryAndCache();
     if (cat === 'mods') loadMods();
+    if (cat === 'privacy') loadSponsorBlockConfig();
     if (cat === 'system') refreshSystemStatus();
   }
 
@@ -76,9 +78,14 @@
     setSwitch($('adaptiveSwitch'), settings.adaptive_theme !== false);
     setSwitch($('autoDarkSwitch'), settings.auto_dark_sites !== false);
     setSwitch($('adaptiveFontSwitch'), !!settings.adaptive_font);
+    setSwitch($('protectVideoSwitch'), settings.protect_video_tabs !== false);
+    setSwitch($('freezeSnapshotSwitch'), settings.tab_freeze_snapshot !== false);
     setSwitch($('ytDietSwitch'), settings.youtube_ram_diet !== false);
     setSwitch($('instantCacheSwitch'), settings.instant_cache_enabled !== false);
     setSwitch($('sponsorblockSwitch'), settings.sponsorblock_enabled !== false);
+    setSwitch($('sbShowBarSwitch'), settings.sponsorblock_show_bar !== false);
+    setSwitch($('sbShowNoticeSwitch'), settings.sponsorblock_show_notice !== false);
+    setSwitch($('sbMuteSwitch'), settings.sponsorblock_mute_segments !== false);
     setSwitch($('adblockSwitch'), !!settings.adblock_enabled);
     setSwitch($('proxySwitch'), !!settings.proxy_enabled);
     setSwitch($('bypassLocalSwitch'), settings.proxy_bypass_local !== false);
@@ -138,8 +145,185 @@
   $('homeSelect').addEventListener('change', () => save({ homepage_mode: $('homeSelect').value }));
   $('startupSelect').addEventListener('change', () => save({ startup_mode: $('startupSelect').value }));
 
-  // ---- Performance & Compressed Disk Cache ----
+  // ---- App Icon Customization ----
+  let iconSyncShortcuts = true;
+
+  function renderAppIconState(st) {
+    if (!st) return;
+    const isRu = (settings.ui_lang || 'ru') === 'ru';
+    const grid = $('appIconPresetsGrid');
+    const preview = $('appIconActivePreview');
+    const titleEl = $('appIconActiveTitle');
+    if (!grid) return;
+
+    const presets = Array.isArray(st.presets) ? st.presets : [];
+    const active = st.active || 'default';
+    const cards = presets.map((p) => {
+      const label = isRu ? p.name_ru : p.name_en;
+      return `
+        <button type="button" class="icon-card ${active === p.id ? 'active' : ''}" data-icon-preset="${LumenPage.esc(p.id)}">
+          <img src="${LumenPage.esc(p.preview_url)}" alt="${LumenPage.esc(label)}" />
+          <span class="icon-card-name">${LumenPage.esc(label)}</span>
+        </button>
+      `;
+    });
+
+    if (st.has_custom && st.custom_preview_url) {
+      const customLabel = isRu ? 'Своя иконка' : 'Custom Icon';
+      cards.push(`
+        <button type="button" class="icon-card ${active === 'custom' ? 'active' : ''}" data-icon-preset="custom">
+          <img src="${LumenPage.esc(st.custom_preview_url)}" alt="${LumenPage.esc(customLabel)}" />
+          <span class="icon-card-name">${LumenPage.esc(customLabel)}</span>
+        </button>
+      `);
+    }
+
+    grid.innerHTML = cards.join('');
+
+    if (preview) {
+      if (active === 'custom' && st.custom_preview_url) {
+        preview.src = st.custom_preview_url;
+      } else {
+        preview.src = `/api/app_icon/preview?id=${encodeURIComponent(active)}&v=${Date.now()}`;
+      }
+    }
+    if (titleEl) {
+      const found = presets.find((p) => p.id === active);
+      const name = active === 'custom'
+        ? (isRu ? 'Пользовательская иконка' : 'Custom icon')
+        : (found ? (isRu ? found.name_ru : found.name_en) : active);
+      titleEl.textContent = (isRu ? 'Активная иконка: ' : 'Active icon: ') + name;
+    }
+
+    grid.querySelectorAll('[data-icon-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => selectAppIconPreset(btn.dataset.iconPreset));
+    });
+  }
+
+  async function loadAppIcons() {
+    try {
+      const r = await fetch('/api/app_icon/state');
+      const st = await r.json();
+      renderAppIconState(st);
+    } catch (_) {}
+  }
+
+  async function selectAppIconPreset(preset) {
+    const statusEl = $('appIconStatus');
+    try {
+      const r = await fetch('/api/app_icon/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset, sync_shortcuts: iconSyncShortcuts }),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        if (d.settings) settings = d.settings;
+        renderAppIconState(d.state);
+        if (statusEl) statusEl.textContent = 'Иконка применена к окну, панели задач и ярлыкам.';
+      } else if (statusEl) {
+        statusEl.textContent = d.error || 'Не удалось сменить иконку';
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = 'Ошибка применения иконки';
+    }
+  }
+
+  function rasterFileToPngBlob(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const size = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, size, size);
+          const sw = img.naturalWidth || img.width || size;
+          const sh = img.naturalHeight || img.height || size;
+          const scale = Math.min(size / sw, size / sh);
+          const dw = Math.max(1, Math.round(sw * scale));
+          const dh = Math.max(1, Math.round(sh * scale));
+          const dx = Math.floor((size - dw) / 2);
+          const dy = Math.floor((size - dh) / 2);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, dx, dy, dw, dh);
+          canvas.toBlob((blob) => {
+            URL.revokeObjectURL(url);
+            if (blob) resolve(blob);
+            else reject(new Error('toBlob failed'));
+          }, 'image/png');
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Не удалось декодировать изображение'));
+      };
+      img.src = url;
+    });
+  }
+
+  if ($('appIconUploadBtn') && $('appIconFileInput')) {
+    $('appIconUploadBtn').addEventListener('click', () => $('appIconFileInput').click());
+    $('appIconFileInput').addEventListener('change', async () => {
+      const file = $('appIconFileInput').files && $('appIconFileInput').files[0];
+      $('appIconFileInput').value = '';
+      if (!file) return;
+      const statusEl = $('appIconStatus');
+      if (statusEl) statusEl.textContent = 'Конвертация и применение иконки...';
+      try {
+        const isIco = /\.ico$/i.test(file.name);
+        let payloadBlob = file;
+        let sendName = file.name;
+        if (!isIco) {
+          payloadBlob = await rasterFileToPngBlob(file);
+          sendName = 'custom.png';
+        }
+        const r = await fetch('/api/app_icon/custom', {
+          method: 'POST',
+          headers: {
+            'X-Filename': sendName,
+            'X-Sync-Shortcuts': iconSyncShortcuts ? '1' : '0',
+          },
+          body: payloadBlob,
+        });
+        const d = await r.json();
+        if (d.ok) {
+          if (d.settings) settings = d.settings;
+          renderAppIconState(d.state);
+          if (statusEl) statusEl.textContent = `Своя иконка (${file.name}) применена мгновенно.`;
+        } else if (statusEl) {
+          statusEl.textContent = d.error || 'Не удалось загрузить иконку';
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = String(err.message || err || 'Ошибка загрузки иконки');
+      }
+    });
+  }
+  if ($('appIconResetBtn')) {
+    $('appIconResetBtn').addEventListener('click', () => selectAppIconPreset('default'));
+  }
+  if ($('appIconSyncShortcutsSwitch')) {
+    $('appIconSyncShortcutsSwitch').addEventListener('click', () => {
+      iconSyncShortcuts = !iconSyncShortcuts;
+      setSwitch($('appIconSyncShortcutsSwitch'), iconSyncShortcuts);
+    });
+  }
+
+  // ---- Performance, Memory Control & Compressed Disk Cache ----
   $('ramModeSelect').addEventListener('change', () => save({ ram_saver_mode: $('ramModeSelect').value }));
+  if ($('protectVideoSwitch')) {
+    $('protectVideoSwitch').addEventListener('click', () => save({ protect_video_tabs: !(settings.protect_video_tabs !== false) }));
+  }
+  if ($('freezeSnapshotSwitch')) {
+    $('freezeSnapshotSwitch').addEventListener('click', () => save({ tab_freeze_snapshot: !(settings.tab_freeze_snapshot !== false) }));
+  }
   $('ytDietSwitch').addEventListener('click', () => save({ youtube_ram_diet: !(settings.youtube_ram_diet !== false) }));
   $('instantCacheSwitch').addEventListener('click', () => save({ instant_cache_enabled: !(settings.instant_cache_enabled !== false) }));
   $('sleepSelect').addEventListener('change', () => save({ sleep_minutes: Number($('sleepSelect').value) }));
@@ -152,10 +336,17 @@
       const t = await tr.json();
       const c = await cr.json();
       $('statRamVal').textContent = `${t.total_mb} МБ`;
-      $('statRamSub').textContent = `Всего по дереву (${t.process_count || 1} проц. · ${t.windows_count || 1} окн.)`;
+      $('statRamSub').textContent = `Дерево процессов (${t.process_count || 1} проц. · ${t.windows_count || 1} окн.)`;
       $('statTabsVal').textContent = `${t.tabs_live} / ${t.tabs_total}`;
+      if ($('statTabsSub')) {
+        const vidProt = Number(t.protected_video_tabs || 0);
+        const disc = Number(t.tabs_discarded || 0);
+        $('statTabsSub').textContent = `Выгружено: ${disc}${vidProt ? ` · Видео защищено: ${vidProt}` : ''}`;
+      }
+      const snaps = Number(t.snapshots_count || 0);
+      const snapsKb = Number(t.snapshots_kb || 0);
       $('statCacheVal').textContent = `${c.compressed_mb} МБ`;
-      $('statCacheSub').textContent = `Тем: ${c.themes_count} · Снимков: ${c.snapshots_count}${c.saved_pct ? ` (−${c.saved_pct}%)` : ''}`;
+      $('statCacheSub').textContent = `Тем: ${c.themes_count} · Снимков вкладок: ${snaps} (${snapsKb} КБ)`;
     } catch (_) {}
   }
 
@@ -163,6 +354,14 @@
     await LumenPage.action('free_memory');
     setTimeout(refreshTelemetryAndCache, 450);
   });
+
+  if ($('clearSnapshotsBtn')) {
+    $('clearSnapshotsBtn').addEventListener('click', async () => {
+      await fetch('/api/memory_control/clear_snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      $('cacheClearStatus').textContent = 'Снимки выгруженных вкладок очищены.';
+      refreshTelemetryAndCache();
+    });
+  }
 
   $('clearPageCacheBtn').addEventListener('click', async () => {
     await fetch('/api/cache/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -456,9 +655,73 @@
     }
   });
 
-  // ---- Privacy & Translator ----
+  // ---- Privacy, SponsorBlock & Translator ----
+  let sbSelectedCats = [];
+
+  async function loadSponsorBlockConfig() {
+    const grid = $('sbCategoriesGrid');
+    const desc = $('sbStatsDesc');
+    if (!grid) return;
+    try {
+      const r = await fetch('/api/sponsorblock/config');
+      const cfg = await r.json();
+      const isRu = (settings.ui_lang || 'ru') === 'ru';
+      sbSelectedCats = Array.isArray(cfg.categories) ? [...cfg.categories] : [];
+      const avail = Array.isArray(cfg.available_categories) ? cfg.available_categories : [];
+      grid.innerHTML = avail.map((c) => {
+        const on = sbSelectedCats.includes(c.id);
+        const label = isRu ? c.name_ru : c.name_en;
+        return `
+          <button type="button" class="sb-cat-chip ${on ? 'on' : ''}" data-sb-cat="${LumenPage.esc(c.id)}" aria-pressed="${on}">
+            <span class="sb-cat-dot" style="background:${LumenPage.esc(c.color)}"></span>
+            <span>${LumenPage.esc(label)}</span>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('[data-sb-cat]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const cid = btn.dataset.sbCat;
+          const idx = sbSelectedCats.indexOf(cid);
+          if (idx >= 0) {
+            if (sbSelectedCats.length <= 1) return;
+            sbSelectedCats.splice(idx, 1);
+          } else {
+            sbSelectedCats.push(cid);
+          }
+          await save({ sponsorblock_categories: [...sbSelectedCats] });
+          loadSponsorBlockConfig();
+        });
+      });
+
+      if (desc) {
+        const skips = Number(cfg.skips_count || 0);
+        const secs = Math.round(Number(cfg.seconds_saved || 0));
+        const savedStr = secs >= 60 ? `${Math.floor(secs / 60)} мин ${secs % 60} с` : `${secs} с`;
+        desc.textContent = skips > 0
+          ? `sponsor.ajay.app · Пропущено сегментов: ${skips} · Сэкономлено: ${savedStr}`
+          : 'Подключён к серверам sponsor.ajay.app — пропускает спонсорские интеграции, интро и аутро';
+      }
+    } catch (_) {}
+  }
+
   $('adblockSwitch').addEventListener('click', () => save({ adblock_enabled: !settings.adblock_enabled }));
   $('sponsorblockSwitch').addEventListener('click', () => save({ sponsorblock_enabled: !(settings.sponsorblock_enabled !== false) }));
+  if ($('sbShowBarSwitch')) {
+    $('sbShowBarSwitch').addEventListener('click', () => save({ sponsorblock_show_bar: !(settings.sponsorblock_show_bar !== false) }));
+  }
+  if ($('sbShowNoticeSwitch')) {
+    $('sbShowNoticeSwitch').addEventListener('click', () => save({ sponsorblock_show_notice: !(settings.sponsorblock_show_notice !== false) }));
+  }
+  if ($('sbMuteSwitch')) {
+    $('sbMuteSwitch').addEventListener('click', () => save({ sponsorblock_mute_segments: !(settings.sponsorblock_mute_segments !== false) }));
+  }
+  if ($('sbResetStatsBtn')) {
+    $('sbResetStatsBtn').addEventListener('click', async () => {
+      await fetch('/api/sponsorblock/reset_stats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      loadSponsorBlockConfig();
+    });
+  }
   $('clearCacheBtn').addEventListener('click', async () => {
     await LumenPage.action('clear_browsing_data', { history: true, cookies: false, downloads: false });
     $('clearStatus').textContent = 'Кэш и история очищены.';
@@ -703,6 +966,8 @@
   });
 
   syncUI();
+  loadAppIcons();
+  loadSponsorBlockConfig();
   refreshTelemetryAndCache();
   loadMods();
   refreshSystemStatus();

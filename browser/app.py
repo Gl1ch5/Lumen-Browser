@@ -35,9 +35,13 @@ import Microsoft.Web.WebView2.Core as WVCore
 from Microsoft.Web.WebView2.WinForms import WebView2
 
 from .chrome_import import inject_cookies_into_webview
+from .memory_control import (
+    TabSnapshotPresenter,
+    get_low_ram_chromium_args,
+    run_memory_saver_pass,
+)
 from .paths import get_webview_userdata_dir, resource_path
-from .proxy import extract_host
-from .ram_optimizer import get_low_ram_chromium_args, run_memory_saver_pass
+from .proxy import ProxyRuleSet, extract_host
 from .shell.commands import (
     handle_chrome_message,
     handle_http_action,
@@ -45,6 +49,7 @@ from .shell.commands import (
 )
 from .shell.overlays import OverlayController
 from .shell.shortcuts import handle_winforms_keydown, on_chrome_keydown
+from .system.app_icon import apply_icon_to_form, resolve_active_icon_paths
 from .tab import BrowserTab
 from .win32_window import (
     apply_dwm_styling,
@@ -90,13 +95,17 @@ class MainBrowserForm(WinForms.Form):
         self.MinimumSize = Size(580, 400)
         self.KeyPreview = True
         self.DoubleBuffered = True
-
-        icon_file = resource_path("assets", "icon.ico")
-        if os.path.isfile(icon_file):
-            try:
-                self.Icon = Icon(icon_file)
-            except Exception:
-                pass
+        try:
+            ico_path, _ = resolve_active_icon_paths(getattr(app, "settings", None))
+            if ico_path.is_file():
+                self.Icon = Icon(str(ico_path))
+        except Exception:
+            icon_file = resource_path("assets", "icon.ico")
+            if os.path.isfile(icon_file):
+                try:
+                    self.Icon = Icon(icon_file)
+                except Exception:
+                    pass
 
 
 class BrowserApp:
@@ -124,6 +133,7 @@ class BrowserApp:
         self.settings = window_manager.settings
         self.proxy_router = window_manager.proxy_router
         self.page_cache = window_manager.page_cache
+        self.memory_control = window_manager.memory_control
         self.mod_manager = window_manager.mod_manager
         self.password_manager = window_manager.password_manager
         self.downloads_manager = window_manager.downloads_manager
@@ -183,6 +193,7 @@ class BrowserApp:
         self.chrome_panel.Controls.Add(self.chrome_webview)
 
         self.overlays = OverlayController(self)
+        self.snapshot_presenter = TabSnapshotPresenter(self)
 
         self.form.Load += self._on_form_load
         self.form.Shown += self._on_form_shown
@@ -373,10 +384,19 @@ class BrowserApp:
         enable_resizable_frameless_style(hwnd)
         dark = self.settings.get("color_mode", "dark") == "dark"
         apply_dwm_styling(hwnd, dark=dark, rounded=True)
+        self.apply_app_icon()
         if self.webview_env is not None:
             self._init_chrome_and_initial_tabs()
         else:
             self._init_shared_webview_env()
+
+    def apply_app_icon(self) -> None:
+        """Apply the selected built-in preset or custom .ico/.png icon live to this window & taskbar."""
+        try:
+            ico_path, _ = resolve_active_icon_paths(self.settings)
+            apply_icon_to_form(self.form, ico_path)
+        except Exception:
+            logger.debug("apply_app_icon failed", exc_info=True)
 
     def _on_form_shown(self, sender: Any, e: Any) -> None:
         self._mem_timer.Start()
@@ -576,6 +596,12 @@ class BrowserApp:
         if t and not t.is_internal() and t.url.startswith(("http://", "https://")):
             active_host = extract_host(t.url)
         active_bypassed = self.proxy_router.is_host_bypassed(active_host) if active_host else False
+        bl_text = str(self.settings.get("proxy_blacklist", "") or "")
+        active_whitelisted = (
+            ProxyRuleSet(bl_text, bypass_local=False).is_bypassed(active_host)
+            if active_host
+            else False
+        )
         host_val = str(self.settings.get("proxy_host", "") or "").strip()
         return {
             "enabled": bool(self.settings.get("proxy_enabled", False)),
@@ -585,6 +611,7 @@ class BrowserApp:
             "configured": bool(host_val),
             "activeHost": active_host,
             "activeBypassed": active_bypassed,
+            "activeWhitelisted": active_whitelisted,
         }
 
     # ---- Tab & Multi-Window Operations ----
@@ -649,15 +676,28 @@ class BrowserApp:
         self.active_tab = target
         self._last_status_text = ""
         if target.webview is None:
-            target.ensure_created(visible=True, newwin_args=newwin_args, newwin_deferral=newwin_deferral)
+            snap_path = self.memory_control.get_snapshot_for_restore(target) if newwin_args is None else None
+            shown_snap = bool(snap_path and self.snapshot_presenter.show_for_tab(target, snap_path))
+            if shown_snap:
+                target.ensure_created(
+                    visible=False,
+                    wake_behind_snapshot=True,
+                    newwin_args=newwin_args,
+                    newwin_deferral=newwin_deferral,
+                )
+            else:
+                self.snapshot_presenter.hide()
+                target.ensure_created(visible=True, newwin_args=newwin_args, newwin_deferral=newwin_deferral)
         else:
-            target.show()
-            try:
-                fh = int(self.form.Handle.ToInt64()) if self.form.IsHandleCreated else 0
-                if fh and is_foreground_in_hwnds(fh):
-                    target.webview.Focus()
-            except Exception:
-                pass
+            if not getattr(target, "_waking_behind_snapshot", False):
+                self.snapshot_presenter.hide()
+                target.show()
+                try:
+                    fh = int(self.form.Handle.ToInt64()) if self.form.IsHandleCreated else 0
+                    if fh and is_foreground_in_hwnds(fh):
+                        target.webview.Focus()
+                except Exception:
+                    pass
         self.apply_active_site_theme()
         if self.settings.get("adaptive_theme", True) and not target.is_internal() and target.site_theme is None:
             target.sample_site_theme(schedule_spa_retry=False)
@@ -678,6 +718,9 @@ class BrowserApp:
                 self.closed_tabs.pop(0)
 
         self.crash_recovery.clear_tab(tab.id)
+        self.memory_control.on_tab_closed(tab.id)
+        if self.snapshot_presenter.active_tab_id == tab.id:
+            self.snapshot_presenter.hide()
         was_active = self.active_tab is tab
         self.tabs.pop(idx)
 
@@ -1029,13 +1072,18 @@ class BrowserApp:
         return self.window_manager.get_telemetry()
 
     def free_memory_now(self) -> int:
-        res = run_memory_saver_pass(self, force_deep=True)
+        res = self.memory_control.run_pass(self, force_deep=True)
         return int(res.get("discarded", 0)) + int(res.get("slept", 0))
 
     def _on_memory_saver_tick(self, sender: Any, e: Any) -> None:
         if self._closing:
             return
-        run_memory_saver_pass(self, force_deep=False)
+        # Silently refresh the active external tab's freeze-snapshot if stale (>22s) so discard is always 0ms-ready
+        act = self.active_tab
+        if act is not None and not act.is_internal() and not act.private and act.core is not None and not act.is_loading:
+            if not self.memory_control.snapshots.has_fresh_snapshot(act.id, act.url, max_age_sec=22.0):
+                self.memory_control.schedule_tab_snapshot(act)
+        self.memory_control.run_pass(self, force_deep=False)
 
     # ---- Focus & Window State Events ----
 
@@ -1167,7 +1215,7 @@ class BrowserApp:
         for t in list(self.tabs):
             t.dispose()
         self.tabs.clear()
-
+        self.snapshot_presenter.dispose()
         self.overlays.dispose()
         try:
             self.chrome_webview.Dispose()

@@ -448,7 +448,7 @@ def test_tools_features() -> None:
     net = format_cookies_netscape(cookies)
     assert "# Netscape HTTP Cookie File" in net and ".youtube.com\tTRUE\t/\tTRUE\t1800000000\tSID\tabc123" in net
     sb_js = build_sponsorblock_js("dQw4w9WgXcQ", [{"start": 10.0, "end": 25.0, "category": "sponsor", "uuid": "u1"}])
-    assert "dQw4w9WgXcQ" in sb_js and "Skipped " in sb_js
+    assert "dQw4w9WgXcQ" in sb_js and "Skipped" in sb_js
 
 
 def test_memory_telemetry() -> None:
@@ -800,6 +800,176 @@ def test_v7_systems() -> None:
         pm_srv.close()
         st.close()
 
+def test_v71_systems() -> None:
+    import time
+    from types import SimpleNamespace
+    from browser.extensions.sponsorblock import (
+        SPONSORBLOCK_CATEGORIES,
+        _parse_segment_items,
+        build_sponsorblock_disable_js,
+        build_sponsorblock_js,
+        compute_video_hash_prefix,
+        normalize_categories,
+    )
+    from browser.media.downloads_manager import DownloadsManager
+    from browser.memory_control import (
+        MemoryControlManager,
+        TabSnapshotStore,
+        evaluate_tab_protection,
+    )
+    from browser.system.app_icon import (
+        ICON_PRESETS,
+        build_ico_and_png_from_upload,
+        get_preset_paths,
+        is_valid_ico,
+        list_icon_state,
+        resolve_active_icon_paths,
+        save_custom_icon,
+    )
+
+    # 1. Built-in preset icons + custom PNG/ICO conversion
+    assert len(ICON_PRESETS) >= 8
+    for p in ICON_PRESETS:
+        ico, png = get_preset_paths(p["id"])
+        assert ico.is_file() and is_valid_ico(ico.read_bytes()), f"Invalid preset ICO: {p['id']}"
+        assert png.is_file() and png.read_bytes().startswith(b"\x89PNG"), f"Invalid preset PNG: {p['id']}"
+
+    default_ico_bytes = get_preset_paths("default")[0].read_bytes()
+    default_png_bytes = get_preset_paths("default")[1].read_bytes()
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        # PNG upload -> valid ICO + PNG preview
+        ico_out, png_out = build_ico_and_png_from_upload(default_png_bytes, filename="chrome.png")
+        assert is_valid_ico(ico_out) and png_out.startswith(b"\x89PNG")
+        # ICO upload -> valid ICO + PNG preview
+        ico_out2, png_out2 = build_ico_and_png_from_upload(default_ico_bytes, filename="chrome.ico")
+        assert is_valid_ico(ico_out2) and len(png_out2) > 64
+
+        saved = save_custom_icon(default_png_bytes, filename="custom.png", data_dir=td_path)
+        assert saved["ok"] and Path(saved["ico_path"]).is_file()
+        st_info = list_icon_state({"app_icon": "custom"}, data_dir=td_path)
+        assert st_info["active"] == "custom" and st_info["has_custom"] is True
+        act_ico, act_png = resolve_active_icon_paths({"app_icon": "custom"}, data_dir=td_path)
+        assert act_ico == Path(saved["ico_path"]) and act_png.is_file()
+
+    # 2. Reworked SponsorBlock (hash prefix, actionTypes, progress bar, undo, disable)
+    pref = compute_video_hash_prefix("dQw4w9WgXcQ", 4)
+    assert len(pref) == 4 and all(c in "0123456789abcdef" for c in pref)
+    assert len(SPONSORBLOCK_CATEGORIES) >= 8
+    assert "sponsor" in normalize_categories(["sponsor", "nonexistent"])
+    parsed_segs = _parse_segment_items(
+        [
+            {"segment": [10.0, 28.5], "category": "sponsor", "actionType": "skip", "UUID": "u1"},
+            {"segment": [40.0, 52.0], "category": "selfpromo", "actionType": "mute", "UUID": "u2"},
+            {"segment": [95.0, 95.0], "category": "poi_highlight", "actionType": "poi", "UUID": "u3"},
+        ],
+        {"sponsor", "selfpromo", "poi_highlight"},
+    )
+    assert len(parsed_segs) == 3
+    sb_js = build_sponsorblock_js("dQw4w9WgXcQ", parsed_segs, show_bar=True, show_notice=True, mute_segments=True, lang="ru")
+    assert "lumen-sb-bar" in sb_js and "lumen-sb-notice" in sb_js and "lumen-sb-poi-btn" in sb_js and "Отменить" in sb_js
+    assert "lumen-sb-bar" in build_sponsorblock_disable_js()
+
+    # 3. Modular Memory Control: Video tab protection + Tab freeze-snapshot store
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        snap_store = TabSnapshotStore(td_path / "snaps")
+        fake_jpg = b"\xff\xd8\xff" + (b"\x00" * 1024)
+        saved_p = snap_store.save_bytes("tab_a", "https://example.com", fake_jpg)
+        assert saved_p and saved_p.is_file()
+        assert snap_store.get_snapshot_path("tab_a", expected_url="https://example.com") == saved_p
+        assert snap_store.get_snapshot_path("tab_a", expected_url="https://other.example") is None
+        assert snap_store.get_stats()["count"] == 1
+        snap_store.remove_tab("tab_a")
+        assert snap_store.get_stats()["count"] == 0
+
+        # Video protection guard
+        settings = {"protect_video_tabs": True, "ram_saver_mode": "aggressive", "discard_minutes": 1, "sleep_minutes": 1, "max_active_tabs": 2}
+        vid_tab = SimpleNamespace(
+            id="t_vid",
+            webview=object(),
+            pinned=False,
+            is_playing_audio=False,
+            has_loaded_video=True,
+            is_video_playing=False,  # paused video with loaded buffer!
+            is_sleeping=False,
+            is_discarded=False,
+            last_active_at=time.time() - 600,
+        )
+        idle_tab = SimpleNamespace(
+            id="t_idle",
+            webview=object(),
+            pinned=False,
+            is_playing_audio=False,
+            has_loaded_video=False,
+            is_video_playing=False,
+            is_sleeping=False,
+            is_discarded=False,
+            last_active_at=time.time() - 600,
+        )
+        prot_v, why_v = evaluate_tab_protection(vid_tab, settings, is_active=False)
+        prot_i, _ = evaluate_tab_protection(idle_tab, settings, is_active=False)
+        assert prot_v is True and why_v == "video"
+        assert prot_i is False
+
+        # MemoryControlManager.run_pass discards idle_tab, spares vid_tab
+        discarded_ids = []
+        def _mk_discard(tab_obj):
+            def _d(allow_pinned: bool = False) -> bool:
+                discarded_ids.append(tab_obj.id)
+                tab_obj.webview = None
+                tab_obj.is_discarded = True
+                return True
+            return _d
+        vid_tab.discard = _mk_discard(vid_tab)
+        idle_tab.discard = _mk_discard(idle_tab)
+        vid_tab.suspend = lambda: False
+        idle_tab.suspend = lambda: False
+        act_tab = SimpleNamespace(id="t_act", webview=object(), pinned=False, is_playing_audio=False, has_loaded_video=False, is_video_playing=False, is_sleeping=False, is_discarded=False, last_active_at=time.time())
+        mock_app = SimpleNamespace(
+            settings=settings,
+            active_tab=act_tab,
+            tabs=[act_tab, vid_tab, idle_tab],
+            webview_pids=set(),
+            emit_state=lambda: None,
+        )
+        mc = MemoryControlManager(snap_store)
+        res = mc.run_pass(mock_app, force_deep=True)
+        assert res["discarded"] == 1 and res["video_protected"] == 1
+        assert discarded_ids == ["t_idle"] and vid_tab.webview is not None
+
+        # 4. DownloadsManager.record_completed_file (used by Save as JPEG & Screenshot) + Server API endpoints
+        st = BrowserStorage(str(td_path / "test71.db"))
+        dm = DownloadsManager(st)
+        jpg_path = td_path / "image_test.jpg"
+        jpg_path.write_bytes(fake_jpg)
+        dl_id = dm.record_completed_file("image_test.jpg", str(jpg_path), "https://example.com/pic.jpg")
+        assert dl_id and dm.has_recent is True
+        items_m = dm.list_enriched(kind="media")
+        assert len(items_m) == 1 and items_m[0]["filename"] == "image_test.jpg" and items_m[0]["previewable"] is True
+
+        srv = LocalBrowserServer(storage=st, downloads_manager=dm)
+        srv.start()
+        try:
+            with urllib.request.urlopen(f"{srv.base_url}/api/app_icon/state", timeout=3) as r:
+                ic_st = json.loads(r.read().decode())
+                assert ic_st["active"] == "default" and len(ic_st["presets"]) >= 8
+            with urllib.request.urlopen(f"{srv.base_url}/api/app_icon/preview?id=obsidian", timeout=3) as r:
+                assert r.read().startswith(b"\x89PNG")
+            with urllib.request.urlopen(f"{srv.base_url}/api/sponsorblock/config", timeout=3) as r:
+                sb_cfg = json.loads(r.read().decode())
+                assert sb_cfg["enabled"] is True and len(sb_cfg["available_categories"]) >= 8
+        finally:
+            srv.stop()
+        st.close()
+    # 5. Guard against YouTube scroll-jump regression & pythonnet Action[Any]
+    from browser.memory_control import YOUTUBE_RAM_DIET_JS
+    assert "content-visibility: auto" in YOUTUBE_RAM_DIET_JS
+    assert "gridItems[i].remove()" not in YOUTUBE_RAM_DIET_JS
+    for py_file in (Path(__file__).resolve().parent.parent / "browser").rglob("*.py"):
+        src = py_file.read_text(encoding="utf-8", errors="ignore")
+        assert "Action[Any]" not in src, f"Forbidden pythonnet Action[Any] in {py_file}"
+
 
 if __name__ == "__main__":
     test_url_helpers()
@@ -815,4 +985,5 @@ if __name__ == "__main__":
     test_extension_bridge()
     test_ram_cache_mods_and_agent()
     test_v7_systems()
+    test_v71_systems()
     print("ALL CORE TESTS PASSED")

@@ -1,4 +1,4 @@
-"""Instant JPEG capture and download for images, paused/playing videos, canvases, and CSS backgrounds."""
+"""Instant JPEG capture and download for images, paused/playing videos, canvases, SVGs, and CSS backgrounds."""
 
 from __future__ import annotations
 
@@ -9,13 +9,11 @@ import logging
 import os
 import re
 import threading
-import time
-import urllib.request
 from typing import TYPE_CHECKING, Any
-import uuid
+import urllib.request
 
-from System import Action
-from System.Drawing import Bitmap, Graphics, Imaging, Rectangle
+from System import Action, String
+from System.Drawing import Bitmap, Color, Graphics, GraphicsUnit, Imaging, Rectangle
 from System.IO import MemoryStream
 from System.Threading.Tasks import Task, TaskScheduler
 import Microsoft.Web.WebView2.Core as WVCore
@@ -55,12 +53,27 @@ def _save_jpeg_bitmap(bmp: Any, target_path: str) -> None:
 
 
 def _bytes_to_jpg_file(raw_bytes: bytes, target_path: str) -> bool:
+    """Decode raster image bytes via GDI+ (flattening alpha onto white/black) and save as JPEG."""
+    if not raw_bytes:
+        return False
     ms = MemoryStream(raw_bytes)
     try:
         img = Bitmap(ms)
         try:
-            _save_jpeg_bitmap(img, target_path)
-            return True
+            w = max(1, int(img.Width))
+            h = max(1, int(img.Height))
+            rgb = Bitmap(w, h, Imaging.PixelFormat.Format24bppRgb)
+            try:
+                g = Graphics.FromImage(rgb)
+                try:
+                    g.Clear(Color.White)
+                    g.DrawImage(img, Rectangle(0, 0, w, h))
+                finally:
+                    g.Dispose()
+                _save_jpeg_bitmap(rgb, target_path)
+                return True
+            finally:
+                rgb.Dispose()
         finally:
             img.Dispose()
     except Exception:
@@ -76,6 +89,8 @@ def _crop_png_bytes_to_jpg(
     vh: float,
     target_path: str,
 ) -> bool:
+    if not png_bytes:
+        return False
     ms = MemoryStream(png_bytes)
     try:
         full_bmp = Bitmap(ms)
@@ -99,13 +114,14 @@ def _crop_png_bytes_to_jpg(
             if w <= 2 or h <= 2:
                 return False
 
-            crop = Bitmap(w, h)
+            crop = Bitmap(w, h, Imaging.PixelFormat.Format24bppRgb)
             try:
                 g = Graphics.FromImage(crop)
                 try:
+                    g.Clear(Color.Black)
                     src_rect = Rectangle(x, y, w, h)
                     dst_rect = Rectangle(0, 0, w, h)
-                    g.DrawImage(full_bmp, dst_rect, src_rect, GraphicsUnit_Pixel())
+                    g.DrawImage(full_bmp, dst_rect, src_rect, GraphicsUnit.Pixel)
                 finally:
                     g.Dispose()
                 _save_jpeg_bitmap(crop, target_path)
@@ -121,11 +137,6 @@ def _crop_png_bytes_to_jpg(
         ms.Dispose()
 
 
-def GraphicsUnit_Pixel() -> Any:
-    from System.Drawing import GraphicsUnit
-    return GraphicsUnit.Pixel
-
-
 def _fetch_url_bytes(url: str, referer: str = "", proxy_url: str | None = None) -> bytes | None:
     if not url:
         return None
@@ -139,7 +150,11 @@ def _fetch_url_bytes(url: str, referer: str = "", proxy_url: str | None = None) 
         return None
 
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5",
     }
     if referer and referer.startswith(("http://", "https://")):
         headers["Referer"] = referer
@@ -149,9 +164,9 @@ def _fetch_url_bytes(url: str, referer: str = "", proxy_url: str | None = None) 
             opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
             )
-            ctx = opener.open(req, timeout=8.0)
+            ctx = opener.open(req, timeout=10.0)
         else:
-            ctx = urllib.request.urlopen(req, timeout=8.0)
+            ctx = urllib.request.urlopen(req, timeout=10.0)
         with ctx as resp:
             data = resp.read(32 * 1024 * 1024)
             return data if data else None
@@ -164,7 +179,7 @@ _EXTRACT_MEDIA_JS = r"""
   try {
     const pickBgUrl = (el) => {
       let cur = el;
-      for (let i = 0; i < 4 && cur && cur.nodeType === 1; i++) {
+      for (let i = 0; i < 5 && cur && cur.nodeType === 1; i++) {
         const bg = getComputedStyle(cur).backgroundImage || '';
         const m = bg.match(/url\(["']?(.*?)["']?\)/i);
         if (m && m[1] && !m[1].startsWith('none')) return { el: cur, url: m[1] };
@@ -188,18 +203,21 @@ _EXTRACT_MEDIA_JS = r"""
 
     for (const el of stack) {
       if (!el) continue;
-      if (el.tagName === 'VIDEO') { target = el; kind = 'video'; break; }
-      if (el.tagName === 'CANVAS') { target = el; kind = 'canvas'; break; }
-      if (el.tagName === 'IMG') { target = el; kind = 'image'; srcUrl = el.currentSrc || el.src || srcUrl; break; }
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'VIDEO') { target = el; kind = 'video'; srcUrl = el.currentSrc || el.src || srcUrl; break; }
+      if (tag === 'CANVAS') { target = el; kind = 'canvas'; break; }
+      if (tag === 'IMG') { target = el; kind = 'image'; srcUrl = el.currentSrc || el.src || srcUrl; break; }
+      if (tag === 'SVG') { target = el; kind = 'svg'; break; }
     }
 
-    // YouTube / custom players often place transparent overlays over <video>
+    // Transparent player overlays over <video> (YouTube, Twitch, VK, etc.)
     if (!target && typeof clientX === 'number' && typeof clientY === 'number') {
       const videos = Array.from(document.querySelectorAll('video'));
       for (const v of videos) {
         if (containsPoint(v, clientX, clientY)) {
           target = v;
           kind = 'video';
+          srcUrl = v.currentSrc || v.src || srcUrl;
           break;
         }
       }
@@ -212,6 +230,17 @@ _EXTRACT_MEDIA_JS = r"""
           target = im;
           kind = 'image';
           srcUrl = im.currentSrc || im.src || srcUrl;
+          break;
+        }
+      }
+    }
+
+    if (!target && typeof clientX === 'number' && typeof clientY === 'number') {
+      const canvases = Array.from(document.querySelectorAll('canvas'));
+      for (const cv of canvases) {
+        if (containsPoint(cv, clientX, clientY)) {
+          target = cv;
+          kind = 'canvas';
           break;
         }
       }
@@ -231,7 +260,7 @@ _EXTRACT_MEDIA_JS = r"""
 
     if (!target && fallbackKind === 'video') {
       const v = document.querySelector('video');
-      if (v) { target = v; kind = 'video'; }
+      if (v) { target = v; kind = 'video'; srcUrl = v.currentSrc || v.src || srcUrl; }
     }
 
     const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
@@ -240,39 +269,42 @@ _EXTRACT_MEDIA_JS = r"""
     let rect = null;
     if (target) {
       const r = target.getBoundingClientRect();
+      const left = Math.max(0, r.left);
+      const top = Math.max(0, r.top);
       rect = {
-        left: Math.max(0, r.left),
-        top: Math.max(0, r.top),
-        width: Math.min(vw - Math.max(0, r.left), r.width),
-        height: Math.min(vh - Math.max(0, r.top), r.height),
+        left,
+        top,
+        width: Math.max(0, Math.min(vw - left, r.right - left)),
+        height: Math.max(0, Math.min(vh - top, r.bottom - top)),
       };
     }
 
-    // Attempt full-resolution direct canvas export first
-    if (target) {
+    // Attempt full-resolution direct canvas export (works for same-origin / CORS-allowed img, video, canvas)
+    if (target && kind !== 'svg') {
       try {
-        const cw = kind === 'video' ? (target.videoWidth || rect.width)
-          : kind === 'canvas' ? (target.width || rect.width)
-          : (target.naturalWidth || rect.width);
-        const ch = kind === 'video' ? (target.videoHeight || rect.height)
-          : kind === 'canvas' ? (target.height || rect.height)
-          : (target.naturalHeight || rect.height);
-        if (cw > 2 && ch > 2) {
+        const cw = kind === 'video' ? (target.videoWidth || (rect ? rect.width : 0))
+          : kind === 'canvas' ? (target.width || (rect ? rect.width : 0))
+          : (target.naturalWidth || (rect ? rect.width : 0));
+        const ch = kind === 'video' ? (target.videoHeight || (rect ? rect.height : 0))
+          : kind === 'canvas' ? (target.height || (rect ? rect.height : 0))
+          : (target.naturalHeight || (rect ? rect.height : 0));
+        if (cw > 2 && ch > 2 && (kind !== 'image' || target.tagName === 'IMG')) {
           const c = document.createElement('canvas');
-          c.width = Math.min(4096, Math.round(cw));
-          c.height = Math.min(4096, Math.round(ch));
+          const scale = Math.min(1, 4096 / Math.max(cw, ch));
+          c.width = Math.max(1, Math.round(cw * scale));
+          c.height = Math.max(1, Math.round(ch * scale));
           const ctx = c.getContext('2d');
-          ctx.fillStyle = '#000000';
+          ctx.fillStyle = kind === 'video' ? '#000000' : '#ffffff';
           ctx.fillRect(0, 0, c.width, c.height);
           ctx.drawImage(target, 0, 0, c.width, c.height);
           const dataUrl = c.toDataURL('image/jpeg', 0.94);
-          if (dataUrl && dataUrl.startsWith('data:image/jpeg;base64,')) {
+          if (dataUrl && dataUrl.startsWith('data:image/jpeg;base64,') && dataUrl.length > 64) {
             return JSON.stringify({
               ok: true,
               mode: 'dataurl',
               kind: kind || fallbackKind || 'image',
               dataUrl,
-              srcUrl
+              srcUrl,
             });
           }
         }
@@ -289,7 +321,7 @@ _EXTRACT_MEDIA_JS = r"""
       rect,
       vw,
       vh,
-      isYouTube: /(^|\.)youtube\.com$/i.test(location.hostname)
+      isYouTube: /(^|\.)youtube\.com$/i.test(location.hostname),
     });
   } catch (e) {
     return JSON.stringify({ ok: false, error: String(e) });
@@ -328,7 +360,7 @@ def save_media_at_point(
     source_uri: str = "",
     media_kind: str = "image",
 ) -> None:
-    """Capture image or video frame at point and save directly as .jpg into Downloads."""
+    """Capture image, video frame, canvas, or SVG at point and save directly as .jpg into Downloads."""
     if tab is None or tab.core is None or tab._disposed:
         return
 
@@ -349,23 +381,14 @@ def save_media_at_point(
 
     def _record_saved(filename: str, target_path: str, orig_url: str) -> None:
         try:
-            size = os.path.getsize(target_path) if os.path.exists(target_path) else 0
-            now = time.time()
-            dl_id = uuid.uuid4().hex[:10]
-            app.storage.upsert_download(
-                dl_id=dl_id,
-                url=orig_url or tab.url,
+            app.downloads_manager.record_completed_file(
                 filename=filename,
                 filepath=target_path,
-                total_bytes=size,
-                received_bytes=size,
-                state="completed",
-                started_at=now,
-                finished_at=now,
+                url=orig_url or tab.url,
             )
-            app._dl_recent = True
-            app.emit_state()
-            app.show_page_toast(f"Сохранено: {filename}")
+            app.window_manager.broadcast_state()
+            app.window_manager.broadcast_downloads_overlay()
+            app.show_page_toast(f"Сохранено в загрузки: {filename}")
         except Exception:
             logger.exception("Failed recording saved JPEG download")
 
@@ -393,6 +416,9 @@ def save_media_at_point(
                                 tab.core.ExecuteScriptAsync(_YT_RESTORE_HUD_JS)
                             except Exception:
                                 pass
+                        if t.IsFaulted:
+                            app.show_page_toast("Не удалось сохранить изображение")
+                            return
                         raw_png = bytes(ms.ToArray())
                         filename, target_path = _unique_jpg_path(dl_dir, prefix)
                         saved = False
@@ -441,11 +467,12 @@ def save_media_at_point(
                 info = {"ok": False}
 
             if not isinstance(info, dict) or not info.get("ok"):
-                if source_uri:
-                    info = {"ok": True, "mode": "fallback", "kind": media_kind, "srcUrl": source_uri}
-                else:
-                    app.show_page_toast("Картинка не найдена")
-                    return
+                info = {
+                    "ok": True,
+                    "mode": "fallback",
+                    "kind": media_kind or "image",
+                    "srcUrl": source_uri or "",
+                }
 
             kind = str(info.get("kind") or media_kind or "image")
             prefix = "frame" if kind == "video" else "image"
@@ -464,7 +491,7 @@ def save_media_at_point(
                     logger.exception("Failed saving dataURL JPEG")
 
             src_url = str(info.get("srcUrl") or source_uri or "")
-            if kind != "video" and src_url:
+            if kind not in ("video", "svg") and src_url:
                 proxy_url = None
                 if (
                     app.settings.get("proxy_enabled")
@@ -483,18 +510,19 @@ def save_media_at_point(
                         if _bytes_to_jpg_file(raw_bytes, target_path):
                             app.ui_invoke(lambda: _record_saved(filename, target_path, src_url))
                             return
-                    # WebP/AVIF or protected image -> fall back to visible CapturePreview crop
+                    # WebP/AVIF or protected/auth image -> fall back to visible CapturePreview crop
                     app.ui_invoke(lambda: _capture_crop_fallback(info, prefix))
 
                 threading.Thread(target=_bg_fetch, name="LumenSaveMedia", daemon=True).start()
                 return
 
-            # Video frame (e.g. CORS-tainted YouTube) or canvas without dataUrl -> WebView2 capture + crop
+            # Video frame (e.g. YouTube), SVG, or canvas -> WebView2 capture + crop
             _capture_crop_fallback(info, prefix)
 
         task.ContinueWith(
-            Action[Any](_on_extract),
+            Action[Task[String]](_on_extract),
             TaskScheduler.FromCurrentSynchronizationContext(),
         )
     except Exception:
         logger.exception("save_media_at_point failed")
+        app.show_page_toast("Ошибка сохранения изображения")

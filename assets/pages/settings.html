@@ -16,6 +16,10 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 0 0 11z" fill="currentColor" opacity="0.22"/></svg>
         <span data-i18n="set.cat_appearance">Внешний вид</span>
       </button>
+      <button type="button" class="nav-cat" data-cat="icon">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="3"/><circle cx="8" cy="8" r="3.2"/><path d="M9.6 6.4L7.2 8.8" stroke-linecap="round"/></svg>
+        <span data-i18n="set.cat_icon">Иконка приложения</span>
+      </button>
       <button type="button" class="nav-cat" data-cat="performance">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5a6 6 0 1 1 11 0"/><path d="M8 8.5l3-3"/><circle cx="8" cy="9" r="1.2"/></svg>
         <span data-i18n="set.cat_performance">Память и кэш</span>
@@ -186,9 +190,38 @@
         </div>
       </section>
 
-      <!-- 2. Performance, RAM Optimizer & Compressed Disk Cache -->
+      <!-- 1b. App Icon Customization -->
+      <section class="cat-pane" data-pane="icon">
+        <h1 class="pane-title" data-i18n="set.cat_icon">Иконка приложения</h1>
+        <div class="card">
+          <div class="icon-hero">
+            <img id="appIconActivePreview" class="icon-hero-preview" src="/api/app_icon/preview?id=default" alt="Иконка Lumen" />
+            <div class="setting-info">
+              <div class="setting-name" id="appIconActiveTitle">Активная иконка</div>
+              <div class="setting-desc" id="appIconStatus">Меняет иконку окна, панели задач Windows и ярлыков мгновенно без перезапуска</div>
+            </div>
+            <div class="header-actions">
+              <input id="appIconFileInput" type="file" accept=".png,.ico,.jpg,.jpeg,.webp,.bmp,.svg" hidden />
+              <button type="button" id="appIconUploadBtn" class="btn btn-primary">Выбрать PNG / ICO</button>
+              <button type="button" id="appIconResetBtn" class="btn">Сбросить</button>
+            </div>
+          </div>
+
+          <div id="appIconPresetsGrid" class="icon-grid"></div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Обновлять ярлыки Windows</div>
+              <div class="setting-desc">Автоматически применять выбранную иконку к ярлыкам в Пуске и на Рабочем столе</div>
+            </div>
+            <button type="button" id="appIconSyncShortcutsSwitch" class="switch on" role="switch" aria-checked="true"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Performance, Memory Control & Compressed Disk Cache -->
       <section class="cat-pane" data-pane="performance">
-        <h1 class="pane-title">Оптимизация ОЗУ и сжатый кэш</h1>
+        <h1 class="pane-title">Управление памятью (Memory Control) и кэш</h1>
         <div class="card">
           <div class="stat-grid">
             <div class="stat-tile">
@@ -197,11 +230,11 @@
             </div>
             <div class="stat-tile">
               <div class="stat-val" id="statTabsVal">...</div>
-              <div class="stat-lbl">Активные / выгруженные вкладки</div>
+              <div class="stat-lbl" id="statTabsSub">Активные / всего вкладок</div>
             </div>
             <div class="stat-tile">
               <div class="stat-val" id="statCacheVal">...</div>
-              <div class="stat-lbl" id="statCacheSub">Сжатый диск-кэш тем и страниц</div>
+              <div class="stat-lbl" id="statCacheSub">Снимки вкладок и кэш тем</div>
             </div>
           </div>
 
@@ -223,6 +256,22 @@
               <option value="balanced">Сбалансированный</option>
               <option value="off">Выкл</option>
             </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Защита вкладок с видео</div>
+              <div class="setting-desc">Не выгружает фоновые вкладки, на которых загружено или идёт видео, чтобы не терять буфер и позицию</div>
+            </div>
+            <button type="button" id="protectVideoSwitch" class="switch on" role="switch" aria-checked="true"></button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Мгновенный скриншот выгруженных вкладок</div>
+              <div class="setting-desc">Незаметно сохраняет лёгкий снимок страницы и моментально показывает его при возврате, бесшовно подменяя на живой сайт после загрузки</div>
+            </div>
+            <button type="button" id="freezeSnapshotSwitch" class="switch on" role="switch" aria-checked="true"></button>
           </div>
 
           <div class="setting-row">
@@ -288,10 +337,13 @@
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-name">Очистить сжатый кэш тем и страниц</div>
+              <div class="setting-name">Очистить сжатый кэш тем и снимки вкладок</div>
               <div class="setting-desc" id="cacheClearStatus">Пересоберётся автоматически при посещении сайтов</div>
             </div>
-            <button type="button" id="clearPageCacheBtn" class="btn">Очистить кэш</button>
+            <div class="header-actions">
+              <button type="button" id="clearSnapshotsBtn" class="btn">Очистить снимки</button>
+              <button type="button" id="clearPageCacheBtn" class="btn">Очистить кэш</button>
+            </div>
           </div>
         </div>
       </section>
@@ -455,7 +507,7 @@
 
           <div class="proxy-form-block">
             <div class="field-group">
-              <label class="field-label" for="proxyBlacklist">Чёрный список прокси (напрямую)</label>
+              <label class="field-label" for="proxyBlacklist">Белый список прокси (сайты напрямую, без прокси)</label>
               <textarea id="proxyBlacklist" class="textarea-input" spellcheck="false" placeholder="vk.com&#10;*.ru&#10;192.168.0.0/16"></textarea>
             </div>
             <div class="setting-row" style="padding: 8px 0 0; border: none;">
@@ -483,14 +535,6 @@
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-name">YouTube SponsorBlock</div>
-              <div class="setting-desc">Автоматически пропускает рекламные интеграции на YouTube</div>
-            </div>
-            <button type="button" id="sponsorblockSwitch" class="switch" role="switch" aria-checked="true"></button>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
               <div class="setting-name">Очистить данные браузера</div>
               <div class="setting-desc" id="clearStatus">Удаляет кэш, историю или все куки</div>
             </div>
@@ -498,6 +542,41 @@
               <button type="button" id="clearCacheBtn" class="btn">Кэш и история</button>
               <button type="button" id="clearAllBtn" class="btn btn-danger">Всё + куки</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">YouTube SponsorBlock</div>
+              <div class="setting-desc" id="sbStatsDesc">Подключён к серверам sponsor.ajay.app — автоматически пропускает интеграции, интро и аутро</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="sbResetStatsBtn" class="btn">Сбросить счётчик</button>
+              <button type="button" id="sponsorblockSwitch" class="switch" role="switch" aria-checked="true"></button>
+            </div>
+          </div>
+          <div id="sbCategoriesGrid" class="sb-cats-grid"></div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Цветные метки сегментов на шкале YouTube</div>
+              <div class="setting-desc">Показывает расположение спонсоров и вставок прямо на прогресс-баре видео</div>
+            </div>
+            <button type="button" id="sbShowBarSwitch" class="switch on" role="switch" aria-checked="true"></button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Уведомление с кнопкой «Отменить»</div>
+              <div class="setting-desc">Позволяет в 1 клик вернуться назад, если сегмент пропущен ошибочно</div>
+            </div>
+            <button type="button" id="sbShowNoticeSwitch" class="switch on" role="switch" aria-checked="true"></button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Автоотключение звука для mute-сегментов</div>
+              <div class="setting-desc">Временно выключает звук на рекламных вставках, помеченных как mute</div>
+            </div>
+            <button type="button" id="sbMuteSwitch" class="switch on" role="switch" aria-checked="true"></button>
           </div>
         </div>
 

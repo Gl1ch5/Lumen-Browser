@@ -26,6 +26,11 @@ from .chrome_parity.permissions import PERMISSION_KINDS, SitePermissionsManager
 from .chrome_parity.reader_mode import ReadingListManager
 from .chrome_parity.tab_search import get_task_manager_rows, search_open_and_closed_tabs
 from .extension_bridge import apply_extension_bundle_to_storage, prepare_permanent_extension_dir
+from .extensions.sponsorblock import (
+    SPONSORBLOCK_CATEGORIES,
+    clear_sponsorblock_cache,
+    normalize_categories,
+)
 from .media.downloads_manager import DownloadsManager, guess_download_mime
 from .media.favicon_cache import FaviconCache
 from .media.wallpaper_cache import WallpaperCache
@@ -34,6 +39,14 @@ from .page_cache import CompressedPageCache
 from .settings_agent import AgentResponseCache, fetch_available_models, stream_agent_chat
 from .storage import BrowserStorage, normalize_input_to_url
 from .sync_client import sync_login, sync_logout, sync_pull_and_merge, sync_push, sync_register
+from .system.app_icon import (
+    VALID_PRESET_IDS,
+    get_preset_paths,
+    list_icon_state,
+    resolve_active_icon_paths,
+    save_custom_icon,
+    sync_existing_shortcuts_icon,
+)
 from .system.updater import UpdateManager
 from .system.windows_integration import (
     create_desktop_shortcut,
@@ -167,6 +180,9 @@ class LocalBrowserServer:
                 parsed = urlparse(self.path)
                 if parsed.path == "/api/wallpaper/upload":
                     self._handle_wallpaper_upload()
+                    return
+                if parsed.path == "/api/app_icon/custom":
+                    self._handle_app_icon_upload()
                     return
                 if parsed.path == "/api/agent/chat_stream":
                     self._handle_agent_stream(self._read_json())
@@ -313,6 +329,38 @@ class LocalBrowserServer:
                     parent.on_action("settings_updated", updated)
                 self._send_json({"ok": True, "kind": kind, "file": fname, "settings": updated})
 
+            def _handle_app_icon_upload(self) -> None:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except Exception:
+                    length = 0
+                if length <= 0 or length > 12 * 1024 * 1024:
+                    self._send_json({"ok": False, "error": "Файл пустой или больше 12 МБ"}, 400)
+                    return
+                orig_name = str(self.headers.get("X-Filename") or "icon.png").strip()
+                sync_lnk = str(self.headers.get("X-Sync-Shortcuts") or "1").strip() != "0"
+                try:
+                    raw = self.rfile.read(length)
+                    saved = save_custom_icon(raw, filename=orig_name)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+                    return
+                updated = parent.storage.update_settings({"app_icon": "custom"})
+                if sync_lnk:
+                    try:
+                        sync_existing_shortcuts_icon(Path(saved["ico_path"]))
+                    except Exception:
+                        pass
+                if parent.on_action:
+                    parent.on_action("app_icon_changed", {"app_icon": "custom"})
+                self._send_json(
+                    {
+                        "ok": True,
+                        "state": list_icon_state(updated),
+                        "settings": updated,
+                    }
+                )
+
             def _handle_agent_stream(self, body: dict[str, Any]) -> None:
                 prompt = str(body.get("prompt") or "").strip()
                 if not prompt:
@@ -438,6 +486,42 @@ class LocalBrowserServer:
                 elif path == "/api/cache/stats":
                     stats = parent.page_cache.get_stats() if parent.page_cache else {"themes_count": 0, "snapshots_count": 0, "compressed_mb": 0, "raw_mb": 0, "saved_pct": 0}
                     self._send_json(stats)
+                elif path == "/api/app_icon/state":
+                    self._send_json(list_icon_state(parent.storage.get_settings()))
+                elif path == "/api/app_icon/preview":
+                    icon_id = str((qs.get("id") or ["default"])[0] or "default").strip().lower()
+                    if icon_id == "custom":
+                        _, png_path = resolve_active_icon_paths({"app_icon": "custom"})
+                    else:
+                        _, png_path = get_preset_paths(icon_id)
+                    if not png_path.is_file():
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return
+                    data = png_path.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                elif path == "/api/sponsorblock/config":
+                    s = parent.storage.get_settings()
+                    self._send_json(
+                        {
+                            "enabled": bool(s.get("sponsorblock_enabled", True)),
+                            "categories": normalize_categories(s.get("sponsorblock_categories")),
+                            "available_categories": list(SPONSORBLOCK_CATEGORIES),
+                            "show_bar": bool(s.get("sponsorblock_show_bar", True)),
+                            "show_notice": bool(s.get("sponsorblock_show_notice", True)),
+                            "mute_segments": bool(s.get("sponsorblock_mute_segments", True)),
+                            "skips_count": int(s.get("sponsorblock_skips_count", 0) or 0),
+                            "seconds_saved": float(s.get("sponsorblock_seconds_saved", 0) or 0.0),
+                        }
+                    )
+                elif path == "/api/memory_control/status":
+                    tel = parent.get_telemetry() if parent.get_telemetry else {}
+                    self._send_json(tel)
                 elif path == "/api/mods":
                     mods_list = parent.mod_manager.list_mods() if parent.mod_manager else []
                     self._send_json({"items": mods_list, "chrome_css": parent.mod_manager.get_active_chrome_css() if parent.mod_manager else ""})
@@ -870,6 +954,31 @@ class LocalBrowserServer:
                             str(body.get("favicon") or ""),
                         )
                         self._send_json({"ok": True, "item": item, "items": parent.reading_list.list_items()})
+                elif path == "/api/app_icon/select":
+                    preset = str(body.get("preset") or "default").strip().lower()
+                    if preset != "custom" and preset not in VALID_PRESET_IDS:
+                        self._send_json({"ok": False, "error": "invalid_preset"}, 400)
+                        return
+                    updated = parent.storage.update_settings({"app_icon": preset})
+                    ico_path, _ = resolve_active_icon_paths(updated)
+                    if bool(body.get("sync_shortcuts", True)):
+                        try:
+                            sync_existing_shortcuts_icon(ico_path)
+                        except Exception:
+                            pass
+                    if parent.on_action:
+                        parent.on_action("app_icon_changed", {"app_icon": preset})
+                    self._send_json({"ok": True, "state": list_icon_state(updated), "settings": updated})
+                elif path == "/api/sponsorblock/reset_stats":
+                    clear_sponsorblock_cache()
+                    updated = parent.storage.update_settings(
+                        {"sponsorblock_skips_count": 0, "sponsorblock_seconds_saved": 0}
+                    )
+                    self._send_json({"ok": True, "settings": updated})
+                elif path == "/api/memory_control/clear_snapshots":
+                    if parent.on_action:
+                        parent.on_action("clear_tab_snapshots", {})
+                    self._send_json({"ok": True})
                 elif path == "/api/action":
                     act = str(body.get("action", "")).strip()
                     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}

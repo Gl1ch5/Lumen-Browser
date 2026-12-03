@@ -23,16 +23,23 @@ from .media.crash_recovery import (
     build_crash_fallback_html,
     build_restore_state_js,
 )
-from .memory import is_blocked_tracker_url
-from .proxy import extract_host
-from .ram_optimizer import YOUTUBE_RAM_DIET_JS, is_youtube_bloat_url
-from .storage import shorten_display_url
-from .theme_utils import compute_adaptive_palette
-from .tools_features import (
+from .extensions.sponsorblock import (
+    build_sponsorblock_disable_js,
     build_sponsorblock_js,
     extract_youtube_video_id,
     fetch_sponsorblock_segments,
+    normalize_categories,
 )
+from .memory_control import (
+    MEDIA_GUARD_JS,
+    YOUTUBE_RAM_DIET_JS,
+    evaluate_tab_protection,
+    is_blocked_tracker_url,
+    is_youtube_bloat_url,
+)
+from .proxy import extract_host
+from .storage import shorten_display_url
+from .theme_utils import compute_adaptive_palette
 from .translator import (
     add_host_to_translate_blacklist,
     maybe_auto_translate_tab,
@@ -361,6 +368,8 @@ class BrowserTab:
         self.can_go_back: bool = False
         self.can_go_forward: bool = False
         self.is_playing_audio: bool = False
+        self.has_loaded_video: bool = False
+        self.is_video_playing: bool = False
         self.is_muted: bool = False
         self.is_sleeping: bool = False
         self.is_discarded: bool = lazy
@@ -380,6 +389,8 @@ class BrowserTab:
         self._spa_sample_gen: int = 0
         self._silent_loading: bool = False
         self._prepaint_dark_script_id: str | None = None
+        self._waking_behind_snapshot: bool = False
+        self._snapshot_gen: int = 0
 
     @staticmethod
     def _default_title_for(url: str) -> str:
@@ -441,6 +452,7 @@ class BrowserTab:
             "canGoBack": self.can_go_back,
             "canGoForward": self.can_go_forward,
             "playingAudio": self.is_playing_audio,
+            "hasVideo": self.has_loaded_video or self.is_video_playing,
             "muted": self.is_muted,
             "sleeping": self.is_sleeping or self.is_discarded,
             "discarded": self.is_discarded,
@@ -457,6 +469,7 @@ class BrowserTab:
         visible: bool = True,
         newwin_args: Any = None,
         newwin_deferral: Any = None,
+        wake_behind_snapshot: bool = False,
     ) -> None:
         if self._disposed:
             return
@@ -473,6 +486,7 @@ class BrowserTab:
         self._creating = True
         self.is_discarded = False
         self.is_sleeping = False
+        self._waking_behind_snapshot = bool(wake_behind_snapshot)
         self._pending_newwin_args = newwin_args
         self._pending_deferral = newwin_deferral
 
@@ -491,6 +505,12 @@ class BrowserTab:
         self.app.content_panel.Controls.Add(wv)
         if visible:
             wv.BringToFront()
+        else:
+            # Force HWND creation while hidden behind freeze-snapshot so WebView2 initializes & navigates
+            try:
+                wv.CreateControl()
+            except Exception:
+                pass
 
         try:
             opts = self.app.webview_env.CreateCoreWebView2ControllerOptions()
@@ -894,7 +914,7 @@ class BrowserTab:
             return
         if not self.app.settings.get("sponsorblock_enabled", True):
             try:
-                self.core.ExecuteScriptAsync("if (window.__lumenSbInterval) { clearInterval(window.__lumenSbInterval); window.__lumenSbInterval = null; } window.__lumenSbSegs = [];")
+                self.core.ExecuteScriptAsync(build_sponsorblock_disable_js())
             except Exception:
                 pass
             return
@@ -910,19 +930,38 @@ class BrowserTab:
         ):
             proxy_url = self.app.proxy_router.local_proxy_url
 
+        cats = normalize_categories(self.app.settings.get("sponsorblock_categories"))
+        show_bar = bool(self.app.settings.get("sponsorblock_show_bar", True))
+        show_notice = bool(self.app.settings.get("sponsorblock_show_notice", True))
+        mute_segs = bool(self.app.settings.get("sponsorblock_mute_segments", True))
+        lang = str(self.app.settings.get("ui_lang", "ru") or "ru")
+
         import threading
 
         def _worker() -> None:
-            segs = fetch_sponsorblock_segments(vid, local_proxy_url=proxy_url)
+            segs = fetch_sponsorblock_segments(vid, local_proxy_url=proxy_url, categories=cats)
+
             def _inject() -> None:
                 if self._disposed or self.core is None:
+                    return
+                if not self.app.settings.get("sponsorblock_enabled", True):
                     return
                 if extract_youtube_video_id(self.url) != vid:
                     return
                 try:
-                    self.core.ExecuteScriptAsync(build_sponsorblock_js(vid, segs))
+                    self.core.ExecuteScriptAsync(
+                        build_sponsorblock_js(
+                            vid,
+                            segs,
+                            show_bar=show_bar,
+                            show_notice=show_notice,
+                            mute_segments=mute_segs,
+                            lang=lang,
+                        )
+                    )
                 except Exception:
                     pass
+
             self.app.ui_invoke(_inject)
 
         threading.Thread(target=_worker, name="LumenSponsorBlock", daemon=True).start()
@@ -1133,6 +1172,7 @@ class BrowserTab:
 
     def show(self) -> None:
         self.last_active_at = time.time()
+        self._waking_behind_snapshot = False
         if self.webview is None:
             self.ensure_created(visible=True)
             return
@@ -1150,9 +1190,10 @@ class BrowserTab:
                 self.notify_internal_theme()
 
     def hide(self) -> None:
+        self._waking_behind_snapshot = False
         if self.webview is not None:
             self.webview.Visible = False
-        if self.core is not None and not self.is_playing_audio:
+        if self.core is not None and not self.is_playing_audio and not self.has_loaded_video:
             try:
                 self.core.MemoryUsageTargetLevel = WVCore.CoreWebView2MemoryUsageTargetLevel.Low
             except Exception:
@@ -1165,6 +1206,15 @@ class BrowserTab:
         if self.app.active_tab is self or self.webview.Visible:
             return False
         if self.is_playing_audio or self.is_sleeping:
+            return False
+        protected, _ = evaluate_tab_protection(
+            self,
+            self.app.settings,
+            is_active=(self.app.active_tab is self),
+            allow_pinned=True,
+            allow_video_discard=False,
+        )
+        if protected:
             return False
         try:
             self.core.MemoryUsageTargetLevel = WVCore.CoreWebView2MemoryUsageTargetLevel.Low
@@ -1197,11 +1247,18 @@ class BrowserTab:
         except Exception:
             pass
 
-    def discard(self, allow_pinned: bool = False) -> bool:
+    def discard(self, allow_pinned: bool = False, allow_video: bool = False) -> bool:
         """Completely dispose the WebView2 instance of an idle background tab (0 MB renderer RAM)."""
-        if self._disposed or self.app.active_tab is self or self.is_playing_audio:
+        if self._disposed:
             return False
-        if self.pinned and not allow_pinned:
+        protected, _ = evaluate_tab_protection(
+            self,
+            self.app.settings,
+            is_active=(self.app.active_tab is self),
+            allow_pinned=allow_pinned,
+            allow_video_discard=allow_video,
+        )
+        if protected:
             return False
         if self.webview is None:
             self.is_discarded = True
@@ -1212,7 +1269,10 @@ class BrowserTab:
             self.core = None
             self._ready = False
             self._adblock_hooked = False
+            self._waking_behind_snapshot = False
             self.is_sleeping = False
+            self.has_loaded_video = False
+            self.is_video_playing = False
             self.is_discarded = True
             self.app.content_panel.Controls.Remove(wv)
             wv.Dispose()
@@ -1257,6 +1317,8 @@ class BrowserTab:
     def _on_nav_starting(self, sender: Any, args: Any) -> None:
         self.is_loading = True
         self._silent_loading = False
+        self.has_loaded_video = False
+        self.is_video_playing = False
         uri = str(args.Uri or "")
         if uri:
             self.url = self._map_physical_to_logical(uri)
@@ -1313,15 +1375,46 @@ class BrowserTab:
                     maybe_auto_translate_tab(self)
                     self._install_page_assistants()
                     self._maybe_restore_crash_state()
+                    self._schedule_post_load_snapshot()
             except Exception:
                 pass
+        if self._waking_behind_snapshot:
+            self._waking_behind_snapshot = False
+            self.app.snapshot_presenter.reveal_live_tab(self.id)
         self.app.emit_state()
+
+    def _schedule_post_load_snapshot(self) -> None:
+        if self._disposed or self.private or self.is_internal():
+            return
+        if not bool(self.app.settings.get("tab_freeze_snapshot", True)):
+            return
+        import threading
+
+        self._snapshot_gen += 1
+        gen = self._snapshot_gen
+
+        def _fire() -> None:
+            if self._disposed or gen != self._snapshot_gen:
+                return
+            self.app.ui_invoke(
+                lambda: (
+                    self.app.memory_control.schedule_tab_snapshot(self)
+                    if (not self._disposed and self.app.active_tab is self)
+                    else None
+                )
+            )
+
+        threading.Timer(1.05, _fire).start()
 
     def _install_page_assistants(self) -> None:
         if self.core is None or self._disposed or self.is_internal():
             return
         try:
             self.core.ExecuteScriptAsync(CRASH_STATE_TRACKER_JS)
+        except Exception:
+            pass
+        try:
+            self.core.ExecuteScriptAsync(MEDIA_GUARD_JS)
         except Exception:
             pass
         if not self.private and self.app.settings.get("passwords_enabled", True):
@@ -1491,6 +1584,46 @@ class BrowserTab:
                 self.sample_site_theme(schedule_spa_retry=False)
                 self.apply_youtube_ram_diet()
                 self.apply_page_mods()
+                try:
+                    if self.core is not None:
+                        self.core.ExecuteScriptAsync(MEDIA_GUARD_JS)
+                except Exception:
+                    pass
+            if self._waking_behind_snapshot:
+                import threading
+
+                def _swap() -> None:
+                    if not self._disposed and self._waking_behind_snapshot:
+                        self._waking_behind_snapshot = False
+                        self.app.snapshot_presenter.reveal_live_tab(self.id)
+
+                threading.Timer(0.12, lambda: self.app.ui_invoke(_swap)).start()
+            return
+        if msg.get("__lumen") == "media_state":
+            has_vid = bool(msg.get("hasLoadedVideo", False))
+            playing = bool(msg.get("isVideoPlaying", False))
+            if has_vid != self.has_loaded_video or playing != self.is_video_playing:
+                self.has_loaded_video = has_vid
+                self.is_video_playing = playing
+                self.app.emit_state()
+            return
+        if msg.get("__lumen") == "snapshot_hint":
+            if self.app.active_tab is self and not self.private and not self.is_internal():
+                self.app.memory_control.schedule_tab_snapshot(self)
+            return
+        if msg.get("__lumen") == "sponsorblock_skip":
+            try:
+                saved_s = max(0.0, float(msg.get("savedSec") or 0.0))
+                cur_skips = int(self.app.settings.get("sponsorblock_skips_count", 0) or 0) + 1
+                cur_secs = round(float(self.app.settings.get("sponsorblock_seconds_saved", 0) or 0.0) + saved_s, 1)
+                self.app.settings = self.app.storage.update_settings(
+                    {
+                        "sponsorblock_skips_count": cur_skips,
+                        "sponsorblock_seconds_saved": cur_secs,
+                    }
+                )
+            except Exception:
+                pass
             return
         if msg.get("__lumen") == "translate":
             cmd = str(msg.get("cmd") or "")

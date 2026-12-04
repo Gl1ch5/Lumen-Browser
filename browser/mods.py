@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import threading
 from typing import Any
+from urllib.parse import urlparse
 
 from .paths import get_data_dir
 
@@ -104,8 +105,13 @@ def _url_matches(url: str, patterns: list[str]) -> bool:
             return True
         if fnmatch.fnmatch(low, p):
             return True
-        if "://" not in p and p in low:
-            return True
+        if "://" not in p:
+            # Bare domain pattern: match the URL's HOST on label boundaries, not
+            # a raw substring (which matched "youtube.com" inside evil.com/?x=youtube.com).
+            pat_host = p.split("/", 1)[0].strip(".")
+            url_host = (urlparse(low).hostname or "").strip(".")
+            if pat_host and (url_host == pat_host or url_host.endswith("." + pat_host)):
+                return True
     return False
 
 
@@ -137,7 +143,13 @@ class ModManager:
                 try:
                     m = json.loads(p.read_text(encoding="utf-8"))
                     if isinstance(m, dict) and m.get("id"):
-                        mid = str(m["id"])
+                        # Sanitize the id on load too (not only on install): a
+                        # hand-edited file must not smuggle path separators into
+                        # delete_mod's filename, and the id must match its file.
+                        mid = _slugify(str(m["id"]))
+                        if mid != p.stem:
+                            continue
+                        m["id"] = mid
                         m["builtin"] = False
                         m["enabled"] = self._enabled_map.get(mid, bool(m.get("enabled", True)))
                         self._custom[mid] = m

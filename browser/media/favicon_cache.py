@@ -41,15 +41,18 @@ def normalize_domain(raw: str) -> str:
     text = str(raw or "").strip().lower()
     if not text:
         return ""
-    if "://" in text:
-        try:
-            text = (urlparse(text).hostname or "").lower()
-        except Exception:
-            pass
-    text = text.split("/", 1)[0].split(":", 1)[0].strip(".")
-    if text.startswith("www."):
-        text = text[4:]
-    return text
+    # Parse as a netloc so userinfo (user@host), port and path are all stripped.
+    # Without this, "attacker@127.0.0.1" survived and fetched https://attacker@127.0.0.1/
+    # which urllib resolves to the loopback host (SSRF).
+    probe = text if "://" in text else "//" + text
+    try:
+        host = (urlparse(probe).hostname or "").lower()
+    except Exception:
+        host = ""
+    host = host.strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
 
 
 def _fallback_monogram_svg(domain: str) -> bytes:
@@ -111,10 +114,14 @@ class FaviconCache:
                 pass
 
     def _fetch_remote(self, domain: str, local_proxy_url: str | None = None) -> tuple[bytes, str] | None:
+        from ..http_util import is_public_fetch_target
         urls = [
             f"https://www.google.com/s2/favicons?sz=64&domain={quote(domain)}",
-            f"https://{domain}/favicon.ico",
         ]
+        # Only fetch the origin directly when it is a public host; never probe
+        # loopback / LAN / link-local addresses via a crafted domain.
+        if is_public_fetch_target(f"https://{domain}/"):
+            urls.append(f"https://{domain}/favicon.ico")
         opener = (
             urllib.request.build_opener(
                 urllib.request.ProxyHandler({"http": local_proxy_url, "https": local_proxy_url})

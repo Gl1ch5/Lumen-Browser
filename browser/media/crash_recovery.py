@@ -79,11 +79,22 @@ def build_restore_state_js(snapshot: dict[str, Any]) -> str:
     """Build safe JS that restores scroll offset and non-password form inputs after a renderer crash."""
     sx = int(snapshot.get("scrollX") or 0)
     sy = int(snapshot.get("scrollY") or 0)
-    forms = snapshot.get("forms") if isinstance(snapshot.get("forms"), list) else []
-    payload = json.dumps({"scrollX": sx, "scrollY": sy, "forms": forms[:60]}, ensure_ascii=False)
+    raw_forms = snapshot.get("forms")
+    forms = raw_forms if isinstance(raw_forms, list) else []
+    from urllib.parse import urlparse
+    snap_url = str(snapshot.get("url") or snapshot.get("origin") or "")
+    try:
+        p = urlparse(snap_url if "://" in snap_url else "https://" + snap_url)
+        snap_origin = f"{p.scheme}://{p.netloc}" if p.netloc else ""
+    except Exception:
+        snap_origin = ""
+    payload = json.dumps({"scrollX": sx, "scrollY": sy, "forms": forms[:60], "origin": snap_origin}, ensure_ascii=False)
     return f"""
 (() => {{
   const snap = {payload};
+  // Never inject saved form values into a different origin (e.g. the crash
+  // URL redirected elsewhere): that would leak the previous page's inputs.
+  if (snap.origin && location.origin !== snap.origin) return;
   function setVal(el, val, isCheck) {{
     try {{
       if (isCheck) {{
@@ -131,7 +142,7 @@ def build_restore_state_js(snapshot: dict[str, Any]) -> str:
 
 def build_crash_fallback_html(url: str, reason: str = "") -> str:
     """Clean recovery HTML shown only if a tab crashes repeatedly (crash-loop protection)."""
-    safe_url = json.dumps(url)
+    safe_url = json.dumps(url).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     esc_url = url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     esc_reason = reason.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return f"""<!doctype html>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from typing import Any
 
 from browser.paths import get_log_path
 from browser.system.single_instance import parse_launch_argv, try_forward_to_running_instance

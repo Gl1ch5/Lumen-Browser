@@ -888,8 +888,17 @@ class LocalBrowserServer:
                     self._send_json({"ok": True, "mod": res, "items": parent.mod_manager.list_mods()})
                 elif path == "/api/agent/models":
                     s = parent.storage.get_settings()
-                    base = str(body.get("api_base") if "api_base" in body else s.get("ai_api_base", ""))
-                    key = str(body.get("api_key") if "api_key" in body else s.get("ai_api_key", ""))
+                    stored_base = str(s.get("ai_api_base", ""))
+                    stored_key = str(s.get("ai_api_key", ""))
+                    if "api_base" in body:
+                        # Caller-supplied endpoint: never attach the STORED key to
+                        # a foreign base (that would exfiltrate it). Use only a key
+                        # the caller explicitly provides for this endpoint.
+                        base = str(body.get("api_base") or "")
+                        key = str(body.get("api_key") or "")
+                    else:
+                        base = stored_base
+                        key = str(body.get("api_key")) if "api_key" in body else stored_key
                     res = fetch_available_models(base, key, local_proxy_url=parent._get_sync_proxy_url())
                     self._send_json(res)
                 elif path == "/api/agent/clear_cache":

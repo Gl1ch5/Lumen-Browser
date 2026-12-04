@@ -349,16 +349,21 @@ def run_gui_installer(args: argparse.Namespace) -> int:
             form.BeginInvoke(Action(_u))
 
         def _worker() -> None:
-            res = perform_install(
-                install_dir=target,
-                register_default=bool(chk_default.Checked),
-                start_menu=bool(chk_start.Checked),
-                desktop=bool(chk_desk.Checked),
-                autostart=bool(chk_auto.Checked),
-                open_default_ui=bool(chk_default.Checked),
-                wait_pid=int(args.wait_pid or 0),
-                on_progress=_prog,
-            )
+            try:
+                res = perform_install(
+                    install_dir=target,
+                    register_default=bool(chk_default.Checked),
+                    start_menu=bool(chk_start.Checked),
+                    desktop=bool(chk_desk.Checked),
+                    autostart=bool(chk_auto.Checked),
+                    open_default_ui=bool(chk_default.Checked),
+                    wait_pid=int(args.wait_pid or 0),
+                    on_progress=_prog,
+                )
+            except Exception as exc:
+                # Without this the worker thread dies silently and the UI hangs
+                # forever on "Установка..." with the button disabled.
+                res = {"ok": False, "error": f"Ошибка установки: {exc}"}
 
             def _done() -> None:
                 if res.get("ok"):

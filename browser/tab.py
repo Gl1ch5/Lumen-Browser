@@ -553,6 +553,13 @@ class BrowserTab:
         self.apply_color_scheme()
         self.sync_adblock_filter()
 
+        # Re-apply persisted zoom: a fresh CoreWebView2 (after discard/wake)
+        # defaults to 1.0, but the tab strip still shows the old zoom_factor.
+        try:
+            core.ZoomFactor = self.zoom_factor
+        except Exception:
+            pass
+
         # Wire all native Chromium browser events
         core.NavigationStarting += self._on_nav_starting
         core.NavigationCompleted += self._on_nav_completed
@@ -1511,7 +1518,7 @@ class BrowserTab:
         self.app.emit_state()
 
     def _on_fullscreen_changed(self, sender: Any, args: Any) -> None:
-        if self.core is not None:
+        if self.core is not None and self.app.active_tab is self:
             try:
                 fs = bool(self.core.ContainsFullScreenElement)
                 self.app.set_html_fullscreen(fs)
@@ -1663,7 +1670,10 @@ class BrowserTab:
         if msg.get("__lumen") == "password_capture":
             if self.private or not self.app.settings.get("passwords_enabled", True):
                 return
-            origin = str(msg.get("origin") or msg.get("url") or self.url)
+            # Attribute the credential to the frame that ACTUALLY sent the message
+            # (args.Uri), never to a page-supplied origin/url field: a cross-origin
+            # iframe must not be able to save/offer credentials under another origin.
+            origin = str(args.Uri or self.url or "")
             username = str(msg.get("username") or "").strip()
             password = str(msg.get("password") or "")
             title = str(msg.get("title") or self.title or "")

@@ -410,13 +410,16 @@ class DownloadsManager:
     ) -> Any:
         dl_id = str(body.get("id", ""))
         cmd = str(body.get("cmd", ""))
-        filepath = str(body.get("filepath", ""))
         with self._lock:
             entry = self.active.get(dl_id)
             op = entry["op"] if entry else None
 
-        rec = self.get_download_record(dl_id) if not filepath and dl_id else None
-        resolved_path = filepath or (entry["filepath"] if entry else "") or (rec["filepath"] if rec else "")
+        # Never trust a client-supplied filepath: it could point at any file on
+        # disk (open -> os.startfile executes it; delete_file -> os.unlink removes
+        # it). Resolve only from the trusted in-memory op or the persisted record,
+        # both of which are populated by the app itself.
+        rec = self.get_download_record(dl_id) if dl_id else None
+        resolved_path = (entry["filepath"] if entry else "") or (rec["filepath"] if rec else "")
 
         if cmd == "open":
             return open_file_native(resolved_path)

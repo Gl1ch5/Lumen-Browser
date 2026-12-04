@@ -1296,6 +1296,58 @@ def test_v72_fixes() -> None:
     print("V72 FIXES TEST PASSED")
 
 
+def test_v72_fixes2() -> None:
+    """Regression tests for the second audit wave (SSRF, vault, mods, crash-restore)."""
+    from browser.http_util import is_public_fetch_target, assert_public_fetch_target
+    from browser.media.wallpaper_cache import _magic_matches_ext
+    from browser.media.favicon_cache import normalize_domain
+    from browser.media.crash_recovery import build_restore_state_js, build_crash_fallback_html
+    from browser.mods import _url_matches, _slugify
+
+    # --- SSRF guard: loopback / private / link-local / metadata rejected (IP literals, no DNS) ---
+    for bad in ("http://127.0.0.1/", "http://169.254.169.254/latest/meta-data/",
+                "http://10.1.2.3/", "http://192.168.0.1/", "http://[::1]/", "http://0.0.0.0/"):
+        check(is_public_fetch_target(bad) is False, f"SSRF blocked: {bad}")
+    check(is_public_fetch_target("http://8.8.8.8/") is True, "public IP allowed")
+    check(is_public_fetch_target("https://1.1.1.1/x.png") is True, "public https allowed")
+    try:
+        assert_public_fetch_target("http://127.0.0.1/x")
+        check(False, "assert must raise for loopback")
+    except ValueError:
+        check(True, "assert raises for loopback")
+
+    # --- wallpaper magic-byte validation (content must match the claimed extension) ---
+    check(_magic_matches_ext(b"\x89PNG\r\n\x1a\n" + b"\0" * 24, ".png") is True, "png magic")
+    check(_magic_matches_ext(b"\xff\xd8\xff\xe0" + b"\0" * 28, ".jpg") is True, "jpg magic")
+    check(_magic_matches_ext(b"GIF89a" + b"\0" * 26, ".gif") is True, "gif magic")
+    check(_magic_matches_ext(b"RIFF\0\0\0\0WEBP" + b"\0" * 20, ".webp") is True, "webp magic")
+    check(_magic_matches_ext(b"\x1a\x45\xdf\xa3" + b"\0" * 28, ".webm") is True, "webm magic")
+    check(_magic_matches_ext(b"\0\0\0\x20ftypisom" + b"\0" * 20, ".mp4") is True, "mp4 magic")
+    check(_magic_matches_ext(b'{"ok":true}' + b"\0" * 21, ".png") is False, "json is not png")
+    check(_magic_matches_ext(b"\x89PNG\r\n\x1a\n" + b"\0" * 24, ".exe") is False, "unknown ext rejected")
+
+    # --- favicon domain parsing strips userinfo / port / path / www ---
+    check(normalize_domain("attacker@127.0.0.1") == "127.0.0.1", "userinfo stripped")
+    check(normalize_domain("https://www.Example.com:8080/path") == "example.com", "www/port/path stripped")
+    check(normalize_domain("Example.COM") == "example.com", "bare host lowercased")
+
+    # --- mods URL matching on domain boundaries (no raw substring) ---
+    check(_url_matches("https://youtube.com/watch", ["youtube.com"]) is True, "exact domain match")
+    check(_url_matches("https://m.youtube.com/watch", ["youtube.com"]) is True, "subdomain match")
+    check(_url_matches("https://evil.com/?x=youtube.com", ["youtube.com"]) is False, "substring no longer matches")
+    check(_url_matches("https://notyoutube.com/", ["youtube.com"]) is False, "suffix boundary respected")
+    check(_url_matches("ftp://youtube.com/x", ["youtube.com"]) is False, "non-http rejected")
+    check(_slugify("../../etc/passwd") == "etc-passwd", "mod id sanitized of path separators")
+
+    # --- crash restore: origin guard + escaped fallback button ---
+    js = build_restore_state_js({"url": "https://bank.example/login", "scrollX": 0, "scrollY": 10, "forms": []})
+    check("location.origin !== snap.origin" in js, "restore guards against origin change")
+    check('"origin": "https://bank.example"' in js, "restore embeds saved origin")
+    html = build_crash_fallback_html('https://x.example/a"b', "gone")
+    check("&quot;" in html and 'onclick="location.href=' in html, "fallback button attribute escaped")
+    print("V72 FIXES2 TEST PASSED")
+
+
 if __name__ == "__main__":
     test_url_helpers()
     test_tracker_blocker()
@@ -1313,4 +1365,5 @@ if __name__ == "__main__":
     test_v71_systems()
     test_v72_hardening()
     test_v72_fixes()
+    test_v72_fixes2()
     print("ALL CORE TESTS PASSED")

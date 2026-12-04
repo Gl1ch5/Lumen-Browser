@@ -8,7 +8,62 @@ credential headers on every redirect.
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 import urllib.request
+from urllib.parse import urlparse
+
+
+def is_public_fetch_target(url: str) -> bool:
+    """True only if the URL's host resolves exclusively to public addresses.
+
+    Blocks loopback / private / link-local / reserved / multicast targets so a
+    user-supplied URL (wallpaper fetch, favicon) cannot be turned into an SSRF
+    probe of the local API, LAN services or cloud metadata (169.254.169.254).
+    IP literals are checked directly; hostnames are resolved and EVERY answer
+    must be public. Unresolvable hosts are rejected.
+    """
+    try:
+        host = (urlparse(url).hostname or "").strip()
+    except Exception:
+        return False
+    if not host:
+        return False
+    try:
+        literal = ipaddress.ip_address(host)
+        return _ip_is_public(literal)
+    except ValueError:
+        pass  # not an IP literal -> resolve
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        try:
+            if not _ip_is_public(ipaddress.ip_address(addr)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def assert_public_fetch_target(url: str) -> None:
+    if not is_public_fetch_target(url):
+        raise ValueError("Адрес недоступен: внутренние и локальные адреса запрещены")
 
 
 class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):

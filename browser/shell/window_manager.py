@@ -243,7 +243,13 @@ class WindowManager:
         """Open URLs forwarded from another instance (external app links / .html files)."""
         target = self.get_target_window()
         if new_window or target is None:
-            self.open_window(initial_urls=urls or ["lumen://newtab"], restore_session=False)
+            # This runs on the IPC socket thread; creating a WinForms window here
+            # is cross-thread. Marshal onto an existing window's UI thread.
+            host = target or self.get_target_window()
+            if host is not None:
+                host.ui_invoke(lambda: self.open_window(initial_urls=urls or ["lumen://newtab"], restore_session=False))
+            else:
+                self.open_window(initial_urls=urls or ["lumen://newtab"], restore_session=False)
             return
 
         def _open_on_ui() -> None:

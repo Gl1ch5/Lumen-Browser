@@ -56,7 +56,7 @@ def resolve_browser_command(exe_path: str | None = None) -> tuple[str, str, str]
 
     # Source fallback
     py = sys.executable
-    main_py = str(Path(__file__).resolve().parent.parent / "main.py")
+    main_py = str(Path(__file__).resolve().parent.parent.parent / "main.py")
     ico = resource_path("assets", "icon.ico")
     icon_spec = ico if os.path.isfile(ico) else f"{py},0"
     return py, icon_spec, f'"{py}" "{main_py}" "%1"'
@@ -269,7 +269,7 @@ def create_start_menu_shortcut(exe_path: str | None = None) -> dict[str, Any]:
     exe, icon_spec, open_cmd = resolve_browser_command(exe_path)
     args = ""
     if not exe.lower().endswith("lumenbrowser.exe"):
-        main_py = str(Path(__file__).resolve().parent.parent / "main.py")
+        main_py = str(Path(__file__).resolve().parent.parent.parent / "main.py")
         args = f'"{main_py}"'
     return create_shortcut(
         get_start_menu_shortcut_path(),
@@ -284,7 +284,7 @@ def create_desktop_shortcut(exe_path: str | None = None) -> dict[str, Any]:
     exe, icon_spec, _ = resolve_browser_command(exe_path)
     args = ""
     if not exe.lower().endswith("lumenbrowser.exe"):
-        main_py = str(Path(__file__).resolve().parent.parent / "main.py")
+        main_py = str(Path(__file__).resolve().parent.parent.parent / "main.py")
         args = f'"{main_py}"'
     return create_shortcut(
         get_desktop_shortcut_path(),

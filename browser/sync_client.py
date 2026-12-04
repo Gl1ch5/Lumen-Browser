@@ -42,8 +42,6 @@ _SYNCABLE_SETTING_KEYS = (
     "proxy_type",
     "proxy_host",
     "proxy_port",
-    "proxy_username",
-    "proxy_password",
     "proxy_bypass_local",
     "proxy_blacklist",
 )
@@ -105,10 +103,11 @@ def _load_vault_secret(storage: BrowserStorage) -> str:
             return dpapi_decrypt(base64.b64decode(b64)).decode("utf-8")
         except Exception:
             pass
-    # Fallback deterministic secret for already-logged-in sessions without password re-entry
-    user = str(s.get("sync_user") or "").strip().lower()
-    token = str(s.get("sync_token") or "").strip()
-    return f"lumen-token:{user}:{token}" if (user and token) else ""
+    # No deterministic fallback: a key derived from sync_user+sync_token is
+    # recoverable by anyone who reads the settings DB or controls the sync
+    # server, defeating E2E. Vault sync requires the password-derived key
+    # stored at login; without it, vault sync is skipped (settings still sync).
+    return ""
 
 
 def export_sync_payload(
@@ -266,11 +265,17 @@ def sync_login(
     )
     _store_vault_secret(storage, resp["user"], password)
     pull_res = sync_pull_and_merge(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
-    sync_push(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
+    # Only push AFTER a successful pull. Pushing when the pull failed (network
+    # error / timeout) would full-replace the server snapshot with this device's
+    # data and wipe other devices' bookmarks/history/passwords.
+    push_res = {"ok": False}
+    if pull_res.get("ok"):
+        push_res = sync_push(storage, local_proxy_url=local_proxy_url, password_manager=password_manager)
     return {
         "ok": True,
         "user": resp["user"],
         "merged": bool(pull_res.get("ok")),
+        "pushed": bool(push_res.get("ok")),
         "settings": storage.get_settings(),
     }
 

@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import urllib.request
 
 from ..paths import get_data_dir
+from ..http_util import assert_public_fetch_target
 
 logger = logging.getLogger("lumen.wallpaper")
 
@@ -34,6 +35,23 @@ _CTYPE_TO_EXT = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
+
+
+def _magic_matches_ext(head: bytes, ext: str) -> bool:
+    """Check the file header against the claimed media extension."""
+    if ext == ".png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return head.startswith(b"\xff\xd8\xff")
+    if ext == ".gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if ext == ".webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if ext == ".webm":
+        return head.startswith(b"\x1a\x45\xdf\xa3")  # EBML
+    if ext == ".mp4":
+        return head[4:8] == b"ftyp"
+    return False
 
 
 class WallpaperCache:
@@ -69,6 +87,10 @@ class WallpaperCache:
         raw_url = str(url or "").strip()
         if not raw_url.startswith(("http://", "https://")):
             return {"ok": False, "error": "Введите корректную ссылку http:// или https://"}
+        try:
+            assert_public_fetch_target(raw_url)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
         url_hash = hashlib.sha1(raw_url.encode("utf-8")).hexdigest()[:14]
 
@@ -129,6 +151,14 @@ class WallpaperCache:
 
                 if received < 128:
                     raise ValueError("Пустой или некорректный файл")
+
+                # Validate the ACTUAL bytes, not the URL suffix / Content-Type:
+                # a .png URL serving JSON/text (e.g. an internal endpoint) must
+                # not be cached and served as an image.
+                with open(tmp_path, "rb") as fh:
+                    head = fh.read(32)
+                if not _magic_matches_ext(head, ext):
+                    raise ValueError("Содержимое не соответствует формату изображения/видео")
 
             out_path = self.wallpapers_dir / f"cached_{url_hash}{ext}"
             tmp_path.replace(out_path)

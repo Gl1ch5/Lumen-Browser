@@ -290,7 +290,7 @@ class BrowserStorage:
     # ---- History ----
 
     def add_history(self, url: str, title: str = "", favicon: str = "") -> None:
-        if not url or url.startswith(("lumen://", "about:", "data:", "javascript:")):
+        if not url or url.startswith(("lumen://", "about:", "data:", "javascript:", "file://")):
             return
         now = time.time()
         clean_title = (title or "").strip() or shorten_display_url(url)

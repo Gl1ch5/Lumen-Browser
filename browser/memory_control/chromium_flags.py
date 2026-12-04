@@ -32,7 +32,7 @@ YOUTUBE_RAM_DIET_JS = r"""
 (() => {
   try {
     const h = (location.hostname || '').toLowerCase();
-    if (!h.endsWith('youtube.com')) return;
+    if (h !== 'youtube.com' && !h.endsWith('.youtube.com')) return;
     if (window.__lumenYtDietInstalled) return;
     window.__lumenYtDietInstalled = true;
 

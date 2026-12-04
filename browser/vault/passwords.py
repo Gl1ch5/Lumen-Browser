@@ -317,9 +317,10 @@ class PasswordManager:
             return None
 
     def get_for_url(self, url: str) -> list[dict[str, Any]]:
-        _, host = normalize_origin(url)
+        origin, host = normalize_origin(url)
         if not host:
             return []
+        cur_scheme = origin.split("://", 1)[0] if "://" in origin else "https"
         parts = host.split(".")
         candidates = {host}
         if len(parts) >= 2:
@@ -334,6 +335,12 @@ class PasswordManager:
 
         out: list[dict[str, Any]] = []
         for r in rows:
+            # Scheme must match: an https credential is never offered to an
+            # http:// page (downgrade / MITM leak).
+            saved_origin = str(r["origin"] or "")
+            saved_scheme = saved_origin.split("://", 1)[0] if "://" in saved_origin else "https"
+            if saved_scheme != cur_scheme:
+                continue
             try:
                 pw = dpapi_decrypt(bytes(r["password_enc"])).decode("utf-8")
             except Exception:
@@ -413,6 +420,17 @@ class PasswordManager:
             user = str(item.get("username") or "").strip()
             pw = str(item.get("password") or "")
             if not origin or not pw:
+                continue
+            # Last-write-wins by updated_at: never clobber a newer local password
+            # with an older remote one (upsert otherwise always overwrites).
+            remote_ts = float(item.get("updated_at") or 0)
+            _, host_n = normalize_origin(origin)
+            with self._lock:
+                existing = self._conn.execute(
+                    "SELECT updated_at FROM passwords WHERE host = ? AND username = ?",
+                    (host_n, user),
+                ).fetchone()
+            if existing and remote_ts > 0 and float(existing["updated_at"] or 0) >= remote_ts:
                 continue
             try:
                 self.upsert(

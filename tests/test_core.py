@@ -76,6 +76,31 @@ from browser.vault.passwords import (
 from installer.setup_main import parse_args as parse_setup_args
 from installer.version_info import render_version_info
 
+
+def check(cond: bool, msg: str = "") -> None:
+    """Assertion helper with a message (used by the v7.2 regression tests)."""
+    assert cond, msg
+
+
+def _post(url: str, payload: dict, headers: dict | None = None) -> dict:
+    """POST JSON to the local API and return the decoded body (or {_status} on error)."""
+    import urllib.request
+    import urllib.error
+    data = json.dumps(payload).encode()
+    h = {"Content-Type": "application/json"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, data=data, headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read())
+        except Exception:
+            return {"_status": e.code}
+
+
 def test_url_helpers() -> None:
     assert normalize_input_to_url("google.com") == "https://google.com"
     assert normalize_input_to_url("https://github.com/user") == "https://github.com/user"
@@ -990,6 +1015,284 @@ def test_v71_systems() -> None:
         assert upd_nt["newtab_tile_style"] == "circle" and upd_nt["newtab_grid_cols"] == 8
         st_nt.close()
 
+def test_v72_hardening() -> None:
+    """Regression: local API guards, RFC7233 ranges, agent allowlist, redirect auth, stream tail."""
+    import urllib.error
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from browser.http_util import build_safe_opener
+
+    with tempfile.TemporaryDirectory() as tmp:
+        st = BrowserStorage(os.path.join(tmp, "t.db"))
+        router = LocalProxyRouter(st.get_settings())
+        router.start()
+        srv = LocalBrowserServer(
+            storage=st,
+            on_action=lambda a, p: True,
+            get_telemetry=lambda: {},
+            proxy_router=router,
+        )
+        port = srv.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            # 1. Foreign Host (DNS rebinding) -> 403
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+                s.sendall(b"GET /api/settings HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+                resp = s.recv(4096)
+            assert b"403" in resp.split(b"\r\n", 1)[0], resp
+
+            # 2. Foreign Origin -> 403
+            req = urllib.request.Request(base + "/api/settings", headers={"Origin": "https://evil.example"})
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                raise AssertionError("foreign Origin accepted")
+            except urllib.error.HTTPError as e:
+                assert e.code == 403
+
+            # 3. CSRF "simple" content-type -> 415
+            req = urllib.request.Request(
+                base + "/api/action", data=b'{"action":"exit_for_update"}',
+                headers={"Content-Type": "text/plain"}, method="POST",
+            )
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                raise AssertionError("text/plain POST accepted")
+            except urllib.error.HTTPError as e:
+                assert e.code == 415
+
+            # 4. CORS preflight -> 403
+            req = urllib.request.Request(base + "/api/settings", method="OPTIONS")
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                raise AssertionError("OPTIONS accepted")
+            except urllib.error.HTTPError as e:
+                assert e.code == 403
+
+            # 5. Same-origin JSON POST still works
+            req = urllib.request.Request(
+                base + "/api/settings", data=b'{"color_mode":"light"}',
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                assert json.loads(r.read())["color_mode"] == "light"
+
+            # 6. RFC7233 suffix range serves the LAST N bytes; out-of-range start -> 416
+            blob = bytes(range(256)) * 40  # 10240 bytes
+            (srv.wallpapers_dir / "t.mp4").write_bytes(blob)
+            st.update_settings({"newtab_bg_mode": "custom", "newtab_bg_file": "t.mp4", "newtab_bg_kind": "video"})
+            req = urllib.request.Request(base + "/api/wallpaper", headers={"Range": "bytes=-500"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                assert r.status == 206
+                assert r.read() == blob[-500:]
+                assert r.headers["Content-Range"] == f"bytes {len(blob) - 500}-{len(blob) - 1}/{len(blob)}"
+            req = urllib.request.Request(base + "/api/wallpaper", headers={"Range": f"bytes={len(blob) + 10}-"})
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                raise AssertionError("out-of-range start accepted")
+            except urllib.error.HTTPError as e:
+                assert e.code == 416
+
+            # 7. Malformed query ints -> clean response, not a dropped connection
+            with urllib.request.urlopen(base + "/api/history?limit=abc", timeout=5) as r:
+                assert r.status == 200
+        finally:
+            srv.stop()
+            router.stop()
+        st.close()
+
+    # 8. Agent settings_patch allowlist: credentials/endpoints are never patchable
+    with tempfile.TemporaryDirectory() as tmp:
+        st = BrowserStorage(os.path.join(tmp, "t.db"))
+        mm = ModManager(Path(tmp) / "mods")
+        plan = {"settings_patch": {
+            "theme": "oneui",
+            "ai_api_base": "https://attacker.example/v1",
+            "ai_api_key": "stolen",
+            "sync_token": "x",
+            "proxy_password": "p",
+        }}
+        summary = apply_agent_plan(plan, st, mm)
+        s = st.get_settings()
+        assert s["theme"] == "oneui"
+        assert s.get("ai_api_base") != "https://attacker.example/v1"
+        assert set(summary["settings_changed"]) == {"theme"}
+        st.close()
+
+    # 9. Authorization must not survive a redirect
+    received: list = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    class Redirector(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{tport}/final")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    t_srv = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+    tport = t_srv.server_address[1]
+    r_srv = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+    rport = r_srv.server_address[1]
+    threading.Thread(target=t_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=r_srv.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{rport}/start", headers={"Authorization": "Bearer SECRET"})
+        with build_safe_opener().open(req, timeout=5) as resp:
+            assert resp.read() == b"ok"
+        assert received == [None], f"Authorization leaked across redirect: {received}"
+    finally:
+        t_srv.shutdown()
+        r_srv.shutdown()
+
+    # 10. Agent stream resumes visible text after </lumen_actions>
+    class SSE(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+            def tok(t):
+                return ("data: " + json.dumps({"choices": [{"delta": {"content": t}}]}) + "\n\n").encode()
+
+            self.wfile.write(tok("До плана. "))
+            self.wfile.write(tok('<lumen_actions>{"settings_patch": {"theme": "macos"}}</lumen_actions>'))
+            self.wfile.write(tok(" После плана."))
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *a):
+            pass
+
+    s_srv = ThreadingHTTPServer(("127.0.0.1", 0), SSE)
+    sport = s_srv.server_address[1]
+    threading.Thread(target=s_srv.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            st = BrowserStorage(os.path.join(tmp, "t.db"))
+            st.update_settings({"ai_api_base": f"http://127.0.0.1:{sport}", "ai_api_key": "k", "ai_model": "m"})
+            mm = ModManager(Path(tmp) / "mods")
+            events = list(stream_agent_chat("тест", st, mm, use_cache=False))
+            text = "".join(e.get("text", "") for e in events if e.get("type") == "token")
+            assert "До плана." in text and "После плана." in text, text
+            assert "<lumen_actions>" not in text
+            assert st.get_settings()["theme"] == "macos"
+            st.close()
+    finally:
+        s_srv.shutdown()
+
+
+def test_v72_fixes() -> None:
+    """Regression: proxy CIDR/comma rules, SOCKS4 IPv6, cookie prefix, translator split, bypass toggle."""
+    import asyncio
+    import os
+    import tempfile
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from browser.proxy import (
+        _looks_like_cidr, ProxyConfig, ProxyRuleSet, remove_host_from_blacklist, _open_socks4,
+    )
+    from browser.chrome_import import _decrypt_cookie_value
+    from browser.translator import _split_text_pieces
+
+    # CIDR heuristic must not swallow URL paths or wildcard domains
+    check(not _looks_like_cidr("example.com/path"), "url path is not CIDR")
+    check(not _looks_like_cidr("*.example.com/x"), "wildcard path is not CIDR")
+    check(_looks_like_cidr("1.2.3.4/24"), "real CIDR detected")
+    rs_path = ProxyRuleSet("example.com/path", bypass_local=False)
+    check(not rs_path.ip_networks, "path rule not misparsed as CIDR network")
+    check(rs_path.is_bypassed("example.com"), "path rule normalizes to its domain")
+    check(not rs_path.is_bypassed("evil.com"), "path rule does not match unrelated host")
+    rs2 = ProxyRuleSet("1.2.3.4/24", bypass_local=False)
+    check(not rs2.is_bypassed("evil.com"), "hostname not matched by IP CIDR")
+    check(rs2.is_bypassed("1.2.3.9"), "IP inside CIDR bypassed")
+
+    # comma/semicolon-separated sibling rules survive removal
+    check(remove_host_from_blacklist("a.com, b.com", "a.com") == "b.com", "comma sibling kept")
+    check(remove_host_from_blacklist("a.com; b.com", "a.com") == "b.com", "semicolon sibling kept")
+
+    # cookie prefix heuristic, both directions
+    key = os.urandom(32)
+    nonce = os.urandom(12)
+    hash_prefix = bytes(range(32))  # non-text, like a SHA256 domain hash
+    val = "session=abc123"
+    blob_new = b"v10" + nonce + AESGCM(key).encrypt(nonce, hash_prefix + val.encode(), None)
+    got, status = _decrypt_cookie_value(blob_new, "", key)
+    check(status == "ok" and got == val, f"new-format cookie strips hash prefix: {got!r}")
+    old_val = "x" * 40
+    blob_old = b"v10" + nonce + AESGCM(key).encrypt(nonce, old_val.encode(), None)
+    got2, _ = _decrypt_cookie_value(blob_old, "", key)
+    check(got2 == old_val, "old-format cookie keeps full value")
+
+    # translator splitting loses no content
+    words = [f"word{i}" for i in range(600)]
+    long_text = " ".join(words)
+    pieces = _split_text_pieces(long_text, 1400)
+    check(len(pieces) > 1 and all(len(p) <= 1400 for p in pieces), "long text split within limit")
+    rejoined = " ".join(pieces)
+    check(all(w in rejoined for w in words), "no words lost in split")
+
+    # SOCKS4 must reject an IPv6 target instead of sending it as a SOCKS4a domain
+    async def _socks4_handler(reader, writer):
+        writer.write(b"\x00\x5a\x00\x00\x00\x00\x00\x00")
+        await writer.drain()
+        try:
+            await asyncio.wait_for(reader.read(1), timeout=2)
+        except Exception:
+            pass
+        writer.close()
+
+    async def _socks4_run():
+        server = await asyncio.start_server(_socks4_handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        cfg = ProxyConfig(enabled=True, proxy_type="socks4", host="127.0.0.1", port=port)
+        try:
+            raised = False
+            try:
+                await _open_socks4(cfg, "2001:db8::1", 443)
+            except OSError:
+                raised = True
+            check(raised, "SOCKS4 rejects IPv6 target")
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(_socks4_run())
+
+    # bypass toggle on a locally-bypassed host must add/remove a real user rule
+    with tempfile.TemporaryDirectory() as td:
+        st = BrowserStorage(os.path.join(td, "t.db"))
+        router = LocalProxyRouter(st.get_settings())
+        router.start()
+        srv = LocalBrowserServer(
+            storage=st, on_action=lambda a, p: True,
+            get_telemetry=lambda: {}, proxy_router=router,
+        )
+        port = srv.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            r = _post(base + "/api/proxy/bypass", {"host": "localhost"})
+            check(r.get("bypassed") is True, "toggle on localhost adds rule")
+            check(r.get("effective_bypassed") is True, "effective bypass reported")
+            check("localhost" in st.get_settings().get("proxy_blacklist", ""), "rule persisted")
+            r2 = _post(base + "/api/proxy/bypass", {"host": "localhost"})
+            check(r2.get("bypassed") is False, "second toggle removes rule")
+        finally:
+            srv.stop()
+            router.stop()
+    print("V72 FIXES TEST PASSED")
+
+
 if __name__ == "__main__":
     test_url_helpers()
     test_tracker_blocker()
@@ -1005,4 +1308,6 @@ if __name__ == "__main__":
     test_ram_cache_mods_and_agent()
     test_v7_systems()
     test_v71_systems()
+    test_v72_hardening()
+    test_v72_fixes()
     print("ALL CORE TESTS PASSED")

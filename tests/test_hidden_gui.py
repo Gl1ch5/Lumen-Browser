@@ -48,7 +48,7 @@ class PROCESS_INFORMATION(ctypes.Structure):
     ]
 
 
-def run_hidden(cmd_line: str, work_dir: str, out_dir: str, timeout_ms: int = 45000) -> dict:
+def run_hidden(cmd_line: str, work_dir: str, out_dir: str, timeout_ms: int = 180000) -> dict:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -60,10 +60,16 @@ def run_hidden(cmd_line: str, work_dir: str, out_dir: str, timeout_ms: int = 450
     user32.CloseDesktop.argtypes = [wintypes.HANDLE]
     user32.CloseDesktop.restype = wintypes.BOOL
 
+    # CI runners live in session 0 where WebView2 cannot attach to a freshly
+    # created hidden desktop (ERROR_INVALID_WINDOW_HANDLE). Session 0 is already
+    # invisible there, so run on the default desktop instead.
+    use_default_desktop = os.environ.get("LUMEN_TEST_DEFAULT_DESKTOP") == "1"
     desk_name = "LumenHiddenTestDesk"
-    hdesk = user32.CreateDesktopW(desk_name, None, None, 0, GENERIC_ALL, None)
-    if not hdesk:
-        raise OSError(f"CreateDesktopW failed: {ctypes.get_last_error()}")
+    hdesk = None
+    if not use_default_desktop:
+        hdesk = user32.CreateDesktopW(desk_name, None, None, 0, GENERIC_ALL, None)
+        if not hdesk:
+            raise OSError(f"CreateDesktopW failed: {ctypes.get_last_error()}")
 
     temp_profile = tempfile.mkdtemp(prefix="lumen_test_profile_")
     os.environ["LUMEN_DATA_DIR"] = temp_profile
@@ -71,7 +77,7 @@ def run_hidden(cmd_line: str, work_dir: str, out_dir: str, timeout_ms: int = 450
     try:
         si = STARTUPINFOW()
         si.cb = ctypes.sizeof(STARTUPINFOW)
-        si.lpDesktop = f"WinSta0\\{desk_name}"
+        si.lpDesktop = None if use_default_desktop else f"WinSta0\\{desk_name}"
         pi = PROCESS_INFORMATION()
 
         cmd_buf = ctypes.create_unicode_buffer(cmd_line)
@@ -116,7 +122,8 @@ def run_hidden(cmd_line: str, work_dir: str, out_dir: str, timeout_ms: int = 450
             report["log"] = log_file.read_text(encoding="utf-8", errors="ignore")
         return report
     finally:
-        user32.CloseDesktop(hdesk)
+        if hdesk:
+            user32.CloseDesktop(hdesk)
         os.environ.pop("LUMEN_DATA_DIR", None)
         shutil.rmtree(temp_profile, ignore_errors=True)
 

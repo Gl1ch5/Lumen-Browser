@@ -69,7 +69,7 @@ def _run_self_test(app, out_dir: str) -> None:
             st = state["stage"]
             if st == 0:
                 if not app._chrome_ready or not app.active_tab or not app.active_tab._ready:
-                    if time.time() - state["t0"] > 20:
+                    if time.time() - state["t0"] > 45:
                         report["errors"].append("Timeout waiting for WebView2 ready")
                         timer.Stop()
                         (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

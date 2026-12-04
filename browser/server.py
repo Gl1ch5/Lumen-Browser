@@ -12,10 +12,12 @@ import threading
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote_plus, urlparse
 import urllib.request
+import uuid
 
 from .paths import get_data_dir, resource_path
 from .proxy import (
     LocalProxyRouter,
+    ProxyRuleSet,
     add_host_to_blacklist,
     extract_host,
     remove_host_from_blacklist,
@@ -112,9 +114,36 @@ class LocalBrowserServer:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 60  # drop stalled keep-alive clients instead of pinning threads
 
             def log_message(self, format: str, *args: Any) -> None:
                 return  # silent in normal operation
+
+            def _guard(self) -> bool:
+                """Block DNS-rebinding (foreign Host) and cross-site (foreign Origin) calls.
+
+                Same-origin UI requests pass; websites and malicious extensions cannot
+                read or drive the local API. CORS preflights are rejected (do_OPTIONS).
+                """
+                host = (self.headers.get("Host") or "").strip().lower()
+                if host not in (f"127.0.0.1:{parent.port}", f"localhost:{parent.port}"):
+                    self.close_connection = True
+                    self.send_error(HTTPStatus.FORBIDDEN, "Invalid Host")
+                    return False
+                origin = self.headers.get("Origin")
+                if origin is not None and origin.rstrip("/") not in (
+                    f"http://127.0.0.1:{parent.port}",
+                    f"http://localhost:{parent.port}",
+                ):
+                    self.close_connection = True
+                    self.send_error(HTTPStatus.FORBIDDEN, "Invalid Origin")
+                    return False
+                return True
+
+            def do_OPTIONS(self) -> None:
+                # No CORS support: cross-site preflighted requests must fail.
+                self.close_connection = True
+                self.send_error(HTTPStatus.FORBIDDEN)
 
             def _send_json(self, payload: Any, status: int = 200) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -126,8 +155,15 @@ class LocalBrowserServer:
                 self.wfile.write(raw)
 
             def _read_json(self) -> dict[str, Any]:
-                length = int(self.headers.get("Content-Length") or 0)
-                if length <= 0 or length > 8 * 1024 * 1024:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    length = 0
+                if length <= 0:
+                    return {}
+                if length > 8 * 1024 * 1024:
+                    # Body stays unread — close the connection to avoid keep-alive desync.
+                    self.close_connection = True
                     return {}
                 raw = self.rfile.read(length)
                 try:
@@ -137,6 +173,8 @@ class LocalBrowserServer:
                     return {}
 
             def do_GET(self) -> None:
+                if not self._guard():
+                    return
                 parsed = urlparse(self.path)
                 path = parsed.path
                 qs = parse_qs(parsed.query)
@@ -177,7 +215,18 @@ class LocalBrowserServer:
                 self.wfile.write(data)
 
             def do_POST(self) -> None:
+                if not self._guard():
+                    return
                 parsed = urlparse(self.path)
+                # CSRF shield: cross-site "simple" requests can only use text/plain,
+                # urlencoded or multipart bodies. Requiring application/json forces a
+                # CORS preflight, which do_OPTIONS rejects. Raw uploads are exempt
+                # (they still pass the Host/Origin guard).
+                ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if parsed.path not in ("/api/wallpaper/upload", "/api/app_icon/custom") and ctype != "application/json":
+                    self.close_connection = True
+                    self._send_json({"ok": False, "error": "json_required"}, 415)
+                    return
                 if parsed.path == "/api/wallpaper/upload":
                     self._handle_wallpaper_upload()
                     return
@@ -189,6 +238,38 @@ class LocalBrowserServer:
                     return
                 self._handle_api_post(parsed.path, self._read_json())
 
+            def _parse_range(self, rng: str, total: int) -> tuple[int, int, bool, bool]:
+                """RFC 7233 single byte-range. Returns (start, end, partial, satisfiable)."""
+                if total <= 0 or not rng.startswith("bytes="):
+                    return 0, max(0, total - 1), False, True
+                spec = rng[6:].split(",", 1)[0].strip()
+                try:
+                    a, b = spec.split("-", 1)
+                    a, b = a.strip(), b.strip()
+                    if not a and not b:
+                        return 0, max(0, total - 1), False, True
+                    if not a:
+                        # Suffix range "bytes=-N": the LAST N bytes.
+                        n = int(b)
+                        if n <= 0:
+                            return 0, 0, True, False
+                        return max(0, total - n), total - 1, True, True
+                    start = int(a)
+                    if start >= total:
+                        return 0, 0, True, False
+                    end = int(b) if b else total - 1
+                    if end < start:
+                        return 0, 0, True, False
+                    return start, min(end, total - 1), True, True
+                except ValueError:
+                    return 0, max(0, total - 1), False, True
+
+            def _send_range_not_satisfiable(self, total: int) -> None:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def _serve_local_file_with_range(self, target: Path, forced_ctype: str = "") -> None:
                 if not target.is_file():
                     self.send_error(HTTPStatus.NOT_FOUND)
@@ -196,19 +277,10 @@ class LocalBrowserServer:
                 total = target.stat().st_size
                 ctype = forced_ctype or guess_download_mime(str(target))
                 rng = str(self.headers.get("Range") or "").strip()
-                start, end = 0, max(0, total - 1)
-                partial = False
-                if total > 0 and rng.startswith("bytes="):
-                    try:
-                        spec = rng[6:].split(",", 1)[0].strip()
-                        a, b = spec.split("-", 1)
-                        if a:
-                            start = max(0, min(total - 1, int(a)))
-                        if b:
-                            end = max(start, min(total - 1, int(b)))
-                        partial = True
-                    except Exception:
-                        start, end, partial = 0, max(0, total - 1), False
+                start, end, partial, satisfiable = self._parse_range(rng, total)
+                if not satisfiable:
+                    self._send_range_not_satisfiable(total)
+                    return
                 length = max(0, end - start + 1) if total > 0 else 0
                 self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
                 self.send_header("Content-Type", ctype)
@@ -254,19 +326,10 @@ class LocalBrowserServer:
                     ext = target.suffix.lower()
                     ctype = "video/mp4" if ext == ".mp4" else "video/webm" if ext == ".webm" else "application/octet-stream"
                 rng = str(self.headers.get("Range") or "").strip()
-                start, end = 0, total - 1
-                partial = False
-                if rng.startswith("bytes="):
-                    try:
-                        spec = rng[6:].split(",", 1)[0].strip()
-                        a, b = spec.split("-", 1)
-                        if a:
-                            start = max(0, min(total - 1, int(a)))
-                        if b:
-                            end = max(start, min(total - 1, int(b)))
-                        partial = True
-                    except Exception:
-                        start, end, partial = 0, total - 1, False
+                start, end, partial, satisfiable = self._parse_range(rng, total)
+                if not satisfiable:
+                    self._send_range_not_satisfiable(total)
+                    return
                 length = max(0, end - start + 1)
                 self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
                 self.send_header("Content-Type", ctype)
@@ -303,23 +366,37 @@ class LocalBrowserServer:
                     self._send_json({"ok": False, "error": "Поддерживаются mp4, webm, jpg, png, webp, gif"}, 400)
                     return
                 kind = "video" if ext in (".mp4", ".webm") else "image"
-                for old in parent.wallpapers_dir.glob("custom_*"):
-                    try:
-                        old.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-                fname = f"custom_{int(os.getpid())}_{ext.lstrip('.')}{ext}"
+                # Write to a unique temp file first; only replace the old wallpaper
+                # after the upload is complete, so an interrupted upload never leaves
+                # the newtab pointing at a deleted/truncated file.
+                fname = f"custom_{int(os.getpid())}_{uuid.uuid4().hex[:8]}{ext}"
                 out_path = parent.wallpapers_dir / fname
+                tmp_path = parent.wallpapers_dir / (fname + ".part")
                 try:
                     left = length
-                    with open(out_path, "wb") as fh:
+                    with open(tmp_path, "wb") as fh:
                         while left > 0:
                             chunk = self.rfile.read(min(65536, left))
                             if not chunk:
                                 break
                             fh.write(chunk)
                             left -= len(chunk)
+                    if left > 0:
+                        raise IOError("upload interrupted")
+                    for old in parent.wallpapers_dir.glob("custom_*"):
+                        if old == tmp_path:
+                            continue
+                        try:
+                            old.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                    tmp_path.replace(out_path)
                 except Exception as exc:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                    self.close_connection = True
                     self._send_json({"ok": False, "error": str(exc)}, 500)
                     return
                 updated = parent.storage.update_settings(
@@ -394,6 +471,8 @@ class LocalBrowserServer:
                     except Exception:
                         pass
             def do_DELETE(self) -> None:
+                if not self._guard():
+                    return
                 parsed = urlparse(self.path)
                 self._handle_api_delete(parsed.path)
 
@@ -402,7 +481,10 @@ class LocalBrowserServer:
                     self._send_json(parent.storage.get_settings())
                 elif path == "/api/history":
                     q = (qs.get("q") or [""])[0]
-                    limit = int((qs.get("limit") or ["200"])[0])
+                    try:
+                        limit = int((qs.get("limit") or ["200"])[0])
+                    except (TypeError, ValueError):
+                        limit = 200
                     self._send_json({"items": parent.storage.get_history(q, min(limit, 500))})
                 elif path == "/api/bookmarks":
                     q = (qs.get("q") or [""])[0]
@@ -626,14 +708,24 @@ class LocalBrowserServer:
                     cur = parent.storage.get_settings()
                     bl = str(cur.get("proxy_blacklist", "") or "")
                     bypass = body.get("bypass")
+                    # Base the toggle on the user's OWN rule, not the effective
+                    # bypass (which is always true for localhost/RU/.рф). Otherwise
+                    # clicking "direct" on a local host silently adds a bypass rule
+                    # while reporting bypassed:false.
+                    user_rule = ProxyRuleSet(bl, bypass_local=False).is_bypassed(host)
                     if bypass is None:
-                        is_currently = parent.proxy_router.is_host_bypassed(host) if parent.proxy_router else False
-                        bypass = not is_currently
+                        bypass = not user_rule
                     new_bl = add_host_to_blacklist(bl, host) if bypass else remove_host_from_blacklist(bl, host)
                     updated = parent.storage.update_settings({"proxy_blacklist": new_bl})
                     if parent.on_action:
                         parent.on_action("settings_updated", updated)
-                    self._send_json({"ok": True, "host": host, "bypassed": bool(bypass), "settings": updated})
+                    effective = parent.proxy_router.is_host_bypassed(host) if parent.proxy_router else bool(bypass)
+                    self._send_json({
+                        "ok": True, "host": host,
+                        "bypassed": bool(bypass),
+                        "effective_bypassed": bool(effective),
+                        "settings": updated,
+                    })
                 elif path == "/api/chrome/import":
                     res = import_from_chrome(
                         parent.storage,
@@ -880,7 +972,10 @@ class LocalBrowserServer:
                     if not parent.password_manager:
                         self._send_json({"ok": False, "error": "unavailable"}, 500)
                         return
-                    eid = int(body.get("id") or 0)
+                    try:
+                        eid = int(body.get("id") or 0)
+                    except (TypeError, ValueError):
+                        eid = 0
                     pw = parent.password_manager.get_decrypted_password(eid)
                     if pw is None:
                         self._send_json({"ok": False, "error": "not_found"}, 404)
@@ -1049,13 +1144,18 @@ class LocalBrowserServer:
                 pass
             self._server = None
     def _get_sync_proxy_url(self) -> str | None:
+        """Route through the local proxy router whenever it is active.
+
+        The router applies per-host bypass rules itself, so no single-host
+        pre-check here (it used to hinge on grzxk.ru and wrongly sent agent /
+        wallpaper / updater traffic direct when that one host was bypassed).
+        """
         s = self.storage.get_settings()
         if (
             self.proxy_router is not None
             and self.proxy_router.port > 0
             and s.get("proxy_enabled")
             and s.get("proxy_host")
-            and not self.proxy_router.is_host_bypassed("grzxk.ru")
         ):
             return self.proxy_router.local_proxy_url
         return None
@@ -1070,7 +1170,6 @@ class LocalBrowserServer:
                 and self.proxy_router.port > 0
                 and s.get("proxy_enabled")
                 and s.get("proxy_host")
-                and not self.proxy_router.is_host_bypassed("suggestqueries.google.com")
             ):
                 opener = urllib.request.build_opener(
                     urllib.request.ProxyHandler(
@@ -1084,7 +1183,7 @@ class LocalBrowserServer:
             else:
                 resp_ctx = urllib.request.urlopen(req, timeout=1.2)
             with resp_ctx as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                data = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="ignore"))
             if isinstance(data, list) and len(data) >= 2 and isinstance(data[1], list):
                 out = []
                 for s_item in data[1][:limit]:

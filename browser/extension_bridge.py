@@ -198,6 +198,7 @@ class ExtensionBridgeServer:
 
         class BridgeHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 60  # drop stalled clients instead of pinning threads
 
             def log_message(self, format: str, *args: Any) -> None:
                 return
@@ -206,6 +207,10 @@ class ExtensionBridgeServer:
                 return str(self.headers.get("Origin") or "").strip()
 
             def _send_json(self, payload: Any, status: int = 200) -> None:
+                if status >= 400:
+                    # Rejection paths never drain the request body — close the
+                    # connection so leftover bytes cannot desync the next request.
+                    self.close_connection = True
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")

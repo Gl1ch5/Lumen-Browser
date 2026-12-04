@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 import zlib
 
+from .http_util import build_safe_opener
 from .mods import ModManager
 from .paths import get_data_dir
 from .proxy import add_host_to_blacklist, extract_host
@@ -20,6 +21,20 @@ from .storage import BrowserStorage
 from .translator import add_host_to_translate_blacklist
 
 logger = logging.getLogger("lumen.agent")
+
+# Server-side allowlist for model-controlled settings_patch. Must mirror the keys
+# documented in AGENT_SYSTEM_PROMPT. Credentials and endpoints (ai_api_base,
+# ai_api_key, sync_*, proxy_username/proxy_password, ...) are NEVER patchable by
+# the model — a compromised endpoint or prompt injection must not be able to
+# redirect API traffic or steal keys.
+AGENT_PATCHABLE_KEYS = frozenset({
+    "theme", "color_mode", "bar_height_override", "adaptive_theme", "auto_dark_sites",
+    "adaptive_font", "ram_saver_mode", "youtube_ram_diet", "instant_cache_enabled",
+    "sleep_minutes", "discard_minutes", "max_active_tabs", "adblock_enabled",
+    "sponsorblock_enabled", "proxy_enabled", "proxy_type", "proxy_host", "proxy_port",
+    "proxy_blacklist", "translate_target_lang", "translate_auto", "translate_blacklist",
+    "search_engine", "newtab_bg_mode",
+})
 
 # Stable prefix system prompt designed for maximum OpenAI/provider prompt-cache hit rate.
 AGENT_SYSTEM_PROMPT = """You are the built-in configuration & UI customization agent of Lumen Browser (Windows 11 desktop browser).
@@ -82,12 +97,7 @@ def _normalize_api_base(api_base: str) -> str:
 
 
 def _open_req(req: urllib.request.Request, proxy_url: str | None = None, timeout: float = 25.0) -> Any:
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        return opener.open(req, timeout=timeout)
-    return urllib.request.urlopen(req, timeout=timeout)
+    return build_safe_opener(proxy_url).open(req, timeout=timeout)
 
 
 def fetch_available_models(
@@ -209,6 +219,8 @@ def apply_agent_plan(
     }
 
     patch = plan.get("settings_patch")
+    if isinstance(patch, dict) and patch:
+        patch = {k: v for k, v in patch.items() if k in AGENT_PATCHABLE_KEYS}
     if isinstance(patch, dict) and patch:
         # Clamp bar_height_override safely
         if "bar_height_override" in patch:
@@ -464,6 +476,8 @@ def stream_agent_chat(
     full_parts: list[str] = []
     in_action_block = False
     pending_buf = ""
+    stream_started = time.monotonic()
+    total_chars = 0
     try:
         with _open_req(req, proxy_url=local_proxy_url, timeout=60.0) as resp:
             for raw_line in resp:
@@ -483,27 +497,49 @@ def stream_agent_chat(
                     if not tok:
                         continue
                     full_parts.append(tok)
-                    # Hide raw <lumen_actions> XML/JSON from live streamed text
-                    if not in_action_block:
-                        pending_buf += tok
-                        if "<lumen_actions>" in pending_buf:
-                            before = pending_buf.split("<lumen_actions>", 1)[0]
-                            if before:
-                                yield {"type": "token", "text": before}
-                            in_action_block = True
-                            pending_buf = ""
-                        elif "<" in pending_buf:
-                            # Hold short potential tag prefix (<lumen_actions>)
-                            idx = pending_buf.rfind("<")
-                            if len(pending_buf) - idx > 16:
-                                yield {"type": "token", "text": pending_buf}
+                    total_chars += len(tok)
+                    # Overall deadline + size cap: a malicious endpoint must not be
+                    # able to stream forever, growing memory and pinning the thread.
+                    if total_chars > 2_000_000 or time.monotonic() - stream_started > 180:
+                        yield {"type": "error", "error": "Ответ слишком большой или оборвался"}
+                        return
+                    # Hide raw <lumen_actions> XML/JSON from live streamed text,
+                    # but resume streaming after the closing tag. Opening and
+                    # closing tags may arrive inside a single token.
+                    pending_buf += tok
+                    while True:
+                        if not in_action_block:
+                            if "<lumen_actions>" in pending_buf:
+                                before, rest = pending_buf.split("<lumen_actions>", 1)
+                                if before:
+                                    yield {"type": "token", "text": before}
+                                in_action_block = True
+                                pending_buf = rest
+                                continue
+                            if "<" in pending_buf:
+                                # Hold short potential tag prefix (<lumen_actions>)
+                                idx = pending_buf.rfind("<")
+                                if len(pending_buf) - idx > 16:
+                                    yield {"type": "token", "text": pending_buf}
+                                    pending_buf = ""
+                                elif idx > 0:
+                                    yield {"type": "token", "text": pending_buf[:idx]}
+                                    pending_buf = pending_buf[idx:]
+                            else:
+                                if pending_buf:
+                                    yield {"type": "token", "text": pending_buf}
                                 pending_buf = ""
-                            elif idx > 0:
-                                yield {"type": "token", "text": pending_buf[:idx]}
-                                pending_buf = pending_buf[idx:]
-                        else:
-                            yield {"type": "token", "text": pending_buf}
-                            pending_buf = ""
+                            break
+                        if "</lumen_actions>" in pending_buf:
+                            _, after = pending_buf.split("</lumen_actions>", 1)
+                            in_action_block = False
+                            pending_buf = after
+                            continue
+                        # Inside the plan: keep only a tail that could still
+                        # complete a split closing tag (bounds memory).
+                        if len(pending_buf) > 32:
+                            pending_buf = pending_buf[-32:]
+                        break
                 except Exception:
                     continue
         if pending_buf and not in_action_block:

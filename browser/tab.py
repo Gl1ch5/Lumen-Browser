@@ -387,6 +387,7 @@ class BrowserTab:
         self._disposed: bool = False
         self._adblock_hooked: bool = False
         self._spa_sample_gen: int = 0
+        self._translate_gen: int = 0
         self._silent_loading: bool = False
         self._prepaint_dark_script_id: str | None = None
         self._waking_behind_snapshot: bool = False

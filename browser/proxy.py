@@ -189,7 +189,16 @@ class ProxyRuleSet:
 
 
 def _looks_like_cidr(text: str) -> bool:
-    return "/" in text and ("." in text or ":" in text) and "*" not in text
+    if "/" not in text or "*" in text:
+        return False
+    base = text.split("/", 1)[0].strip().strip("[]")
+    # Only a real IP prefix is a CIDR. 'example.com/path' is a URL path, not a
+    # network — treating it as CIDR made the rule silently never match.
+    try:
+        ipaddress.ip_address(base)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_ip_literal(text: str) -> bool:
@@ -218,13 +227,17 @@ def remove_host_from_blacklist(blacklist_text: str, host: str) -> str:
         return blacklist_text
     kept: list[str] = []
     for raw_line in (blacklist_text or "").splitlines():
-        trimmed = raw_line.strip()
-        if not trimmed:
-            continue
-        single_rule = ProxyRuleSet(trimmed, bypass_local=False)
-        if single_rule.is_bypassed(clean):
-            continue
-        kept.append(raw_line.rstrip())
+        # A single line may hold several comma/semicolon-separated rules.
+        # Evaluate each independently so removing one host never deletes an
+        # unrelated sibling that merely shared the line.
+        tokens = re.split(r"[,;]", raw_line)
+        survivors = [
+            tok.strip()
+            for tok in tokens
+            if tok.strip() and not ProxyRuleSet(tok.strip(), bypass_local=False).is_bypassed(clean)
+        ]
+        if survivors:
+            kept.append(", ".join(survivors))
     return "\n".join(kept)
 
 
@@ -302,7 +315,7 @@ async def _open_socks5(cfg: ProxyConfig, target_host: str, target_port: int) -> 
             raise OSError(f"Unknown SOCKS5 ATYP: {atyp}")
 
         return reader, writer
-    except Exception:
+    except BaseException:
         writer.close()
         raise
 
@@ -321,6 +334,10 @@ async def _open_socks4(cfg: ProxyConfig, target_host: str, target_port: int) -> 
             ip_obj = ipaddress.ip_address(clean_host)
             if ip_obj.version == 4:
                 ip_packed = ip_obj.packed
+            else:
+                # SOCKS4/4a cannot carry IPv6; fail fast instead of sending the
+                # literal as a bogus SOCKS4a domain name.
+                raise OSError("SOCKS4 proxy does not support IPv6 targets; use SOCKS5")
         except ValueError:
             pass
 
@@ -338,7 +355,7 @@ async def _open_socks4(cfg: ProxyConfig, target_host: str, target_port: int) -> 
         if resp[1] != 0x5A:
             raise OSError(f"SOCKS4 connect rejected (code {resp[1]})")
         return reader, writer
-    except Exception:
+    except BaseException:
         writer.close()
         raise
 
@@ -371,7 +388,7 @@ async def _open_http_proxy_connect(cfg: ProxyConfig, target_host: str, target_po
         if code < 200 or code >= 300:
             raise OSError(f"HTTP proxy CONNECT rejected: {status_line}")
         return reader, writer
-    except Exception:
+    except BaseException:
         writer.close()
         raise
 
@@ -459,6 +476,22 @@ class LocalProxyRouter:
     def is_host_bypassed(self, host: str) -> bool:
         _, rules = self.snapshot()
         return rules.is_bypassed(host)
+
+    def _routing_changed(self, cfg: ProxyConfig, host: str, use_proxy: bool) -> bool:
+        """True if a config edit landed while the upstream handshake was in flight."""
+        cfg_now, rules_now = self.snapshot()
+        now_proxy = cfg_now.enabled and bool(cfg_now.host) and not rules_now.is_bypassed(host)
+        if now_proxy != use_proxy:
+            return True
+        if use_proxy and (
+            cfg_now.host != cfg.host
+            or cfg_now.port != cfg.port
+            or cfg_now.proxy_type != cfg.proxy_type
+            or cfg_now.username != cfg.username
+            or cfg_now.password != cfg.password
+        ):
+            return True
+        return False
 
     def start(self) -> int:
         if self._thread is not None and self._thread.is_alive():
@@ -618,6 +651,13 @@ class LocalProxyRouter:
                     c_writer.close()
                     return
 
+                if self._routing_changed(cfg, host, use_proxy):
+                    # Config changed during the handshake — drop both ends so the
+                    # client retries with the new routing instead of tunneling stale.
+                    u_writer.close()
+                    c_writer.close()
+                    return
+
                 c_writer.write(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: Lumen\r\n\r\n")
                 await c_writer.drain()
 
@@ -656,6 +696,11 @@ class LocalProxyRouter:
                     c_writer.close()
                     return
 
+                if self._routing_changed(cfg, host, use_proxy):
+                    u_writer.close()
+                    c_writer.close()
+                    return
+
                 out_headers = _rewrite_http_headers(
                     headers,
                     host=host,
@@ -673,6 +718,11 @@ class LocalProxyRouter:
                 except Exception:
                     c_writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     await c_writer.drain()
+                    c_writer.close()
+                    return
+
+                if self._routing_changed(cfg, host, use_proxy):
+                    u_writer.close()
                     c_writer.close()
                     return
 
@@ -747,6 +797,9 @@ def _parse_host_port(authority: str, default_port: int) -> tuple[str, int]:
             if rest.startswith(":") and rest[1:].isdigit():
                 return host, int(rest[1:])
             return host, default_port
+    if s.count(":") >= 2 and not s.startswith("["):
+        # Unbracketed IPv6 literal — it cannot also carry a :port suffix.
+        return s, default_port
     if ":" in s:
         h, p = s.rsplit(":", 1)
         if p.isdigit():

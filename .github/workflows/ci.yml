@@ -38,10 +38,16 @@ jobs:
       - name: Core unit tests
         run: python tests/test_core.py
       - name: Hidden-desktop GUI self-test (source)
+        env:
+          LUMEN_TEST_DEFAULT_DESKTOP: '1'
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-gpu --no-sandbox'
         run: python tests/test_hidden_gui.py source
       - name: Build release artifacts
         run: python installer/build_release.py
       - name: Hidden-desktop GUI self-test (portable EXE)
+        env:
+          LUMEN_TEST_DEFAULT_DESKTOP: '1'
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-gpu --no-sandbox'
         run: python tests/test_hidden_gui.py exe
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

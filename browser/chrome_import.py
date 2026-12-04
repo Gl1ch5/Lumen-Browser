@@ -185,13 +185,23 @@ def _decrypt_cookie_value(enc_val: bytes, plain_val: str, master_key: bytes | No
             nonce = enc_val[3:15]
             ciphertext = enc_val[15:]
             dec = AESGCM(master_key).decrypt(nonce, ciphertext, None)
-            # Chrome >= 130 prepends 32-byte SHA256 domain hash in v10/v20 cookies
+            # Chrome >= 130 prepends a 32-byte SHA256 domain hash to the plaintext.
+            # A real hash is uniformly random bytes, so it is essentially never all
+            # printable ASCII. Detect the prefix by that signal (NOT by whether the
+            # whole blob decodes as UTF-8, which glued hash bytes onto the value or
+            # stripped real value bytes in both directions).
             if len(dec) > 32:
+                prefix_is_text = all(0x20 <= b <= 0x7E for b in dec[:32])
                 try:
-                    return dec.decode("utf-8"), "ok"
+                    rest_text = dec[32:].decode("utf-8")
                 except UnicodeDecodeError:
-                    return dec[32:].decode("utf-8", errors="ignore"), "ok"
-            return dec.decode("utf-8", errors="ignore"), "ok"
+                    rest_text = None
+                if not prefix_is_text and rest_text is not None:
+                    return rest_text, "ok"
+            try:
+                return dec.decode("utf-8"), "ok"
+            except UnicodeDecodeError:
+                return dec.decode("utf-8", errors="replace"), "ok"
         except Exception:
             return "", "failed"
     # Legacy DPAPI
@@ -480,6 +490,7 @@ def import_from_chrome(
             _close_chrome_gracefully(profile)
             ck_res = _read_chrome_cookies(ud, profile_dir)
         res["cookies_v20_skipped"] = int(ck_res.get("v20_skipped") or 0)
+        res["cookies_locked"] = bool(ck_res.get("locked"))
         cookies = ck_res.get("cookies") or []
         res["cookies"] = cookies
         res["cookies_imported"] = len(cookies)
@@ -572,7 +583,10 @@ def inject_cookies_into_webview(core: Any, cookies: list[dict[str, Any]]) -> int
     applied = 0
     now_ts = time.time()
     epoch = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-    for c in cookies:
+    # Bound the batch: a huge imported cookie file otherwise floods the UI thread
+    # with one AddOrUpdateCookieAsync task per cookie.
+    max_cookies = 5000
+    for c in cookies[:max_cookies]:
         try:
             name = str(c.get("name") or "")
             val = str(c.get("value") or "")

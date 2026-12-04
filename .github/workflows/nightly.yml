@@ -42,12 +42,18 @@ jobs:
         run: python tests/test_core.py
       - name: Hidden-desktop GUI self-test (source)
         if: steps.check.outputs.skip != 'true'
+        env:
+          LUMEN_TEST_DEFAULT_DESKTOP: '1'
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-gpu --no-sandbox'
         run: python tests/test_hidden_gui.py source
       - name: Build release artifacts
         if: steps.check.outputs.skip != 'true'
         run: python installer/build_release.py
       - name: Hidden-desktop GUI self-test (portable EXE)
         if: steps.check.outputs.skip != 'true'
+        env:
+          LUMEN_TEST_DEFAULT_DESKTOP: '1'
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-gpu --no-sandbox'
         run: python tests/test_hidden_gui.py exe
 
       - name: Publish nightly prerelease

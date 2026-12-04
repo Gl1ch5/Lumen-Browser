@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any
 
+from .http_util import build_safe_opener
 from .storage import BrowserStorage
 from .vault.passwords import dpapi_decrypt, dpapi_encrypt
 
@@ -66,13 +67,7 @@ def _request_json(
     req = urllib.request.Request(url, data=raw_body, headers=headers, method=method)
 
     try:
-        if local_proxy_url:
-            opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({"http": local_proxy_url, "https": local_proxy_url})
-            )
-            ctx = opener.open(req, timeout=timeout)
-        else:
-            ctx = urllib.request.urlopen(req, timeout=timeout)
+        ctx = build_safe_opener(local_proxy_url).open(req, timeout=timeout)
         with ctx as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
             return int(resp.status), data if isinstance(data, dict) else {}

@@ -57,7 +57,8 @@ def _open_url(req: urllib.request.Request, local_proxy_url: str | None = None, t
     else:
         ctx = urllib.request.urlopen(req, timeout=timeout)
     with ctx as resp:
-        return resp.read()
+        # Bound the response so a hostile/huge endpoint cannot exhaust memory.
+        return resp.read(4 * 1024 * 1024)
 
 
 def _google_translate_single(
@@ -119,6 +120,48 @@ def _mymemory_translate_single(
     return None
 
 
+def _split_text_pieces(text: str, limit: int) -> list[str]:
+    """Split text into <=limit-char pieces, preferring sentence then word boundaries."""
+    if len(text) <= limit:
+        return [text] if text.strip() else []
+    pieces: list[str] = []
+    rest = text
+    while len(rest) > limit:
+        window = rest[:limit]
+        cut = -1
+        for sep in (". ", "! ", "? ", "\n", "; ", ", ", " "):
+            pos = window.rfind(sep)
+            if pos > limit // 2:
+                cut = pos + len(sep)
+                break
+        if cut <= 0:
+            cut = limit
+        head = rest[:cut].strip()
+        if head:
+            pieces.append(head)
+        rest = rest[cut:]
+    tail = rest.strip()
+    if tail:
+        pieces.append(tail)
+    return pieces
+
+
+def _mymemory_translate_chunked(
+    text: str,
+    target_lang: str,
+    source_lang: str = "en",
+    local_proxy_url: str | None = None,
+) -> str | None:
+    """MyMemory caps queries near 490 chars; split longer text so nothing is lost."""
+    if len(text) <= 480:
+        return _mymemory_translate_single(text, target_lang, source_lang, local_proxy_url)
+    parts: list[str] = []
+    for piece in _split_text_pieces(text, 480):
+        tr = _mymemory_translate_single(piece, target_lang, source_lang, local_proxy_url)
+        parts.append(tr if tr is not None else piece)
+    return " ".join(parts) if parts else None
+
+
 def translate_texts(
     texts: list[str],
     target_lang: str = "ru",
@@ -143,7 +186,15 @@ def translate_texts(
                 batches.append(cur)
                 cur = []
                 cur_len = 0
-            batches.append([(idx, clean[:1500])])
+            # Translate long nodes piecewise instead of dropping everything past
+            # 1500 chars (the tail used to be permanently lost from the page).
+            out_pieces: list[str] = []
+            for piece in _split_text_pieces(clean, 1400):
+                tr = _google_translate_single(piece, target_lang, source_lang, local_proxy_url)
+                if tr is None:
+                    tr = _mymemory_translate_chunked(piece, target_lang, source_lang, local_proxy_url)
+                out_pieces.append(tr if tr is not None else piece)
+            results[idx] = _preserve_edge_ws(texts[idx], " ".join(out_pieces))
             continue
         add_len = len(clean) + len(_SEP)
         if cur and cur_len + add_len > 1600:
@@ -161,7 +212,7 @@ def translate_texts(
             idx, txt = batch[0]
             tr = _google_translate_single(txt, target_lang, source_lang, local_proxy_url)
             if tr is None:
-                tr = _mymemory_translate_single(txt, target_lang, source_lang, local_proxy_url)
+                tr = _mymemory_translate_chunked(txt, target_lang, source_lang, local_proxy_url)
             if tr is not None:
                 results[idx] = _preserve_edge_ws(texts[idx], tr)
             continue
@@ -179,7 +230,7 @@ def translate_texts(
         for idx, txt in batch:
             tr = _google_translate_single(txt, target_lang, source_lang, local_proxy_url)
             if tr is None:
-                tr = _mymemory_translate_single(txt, target_lang, source_lang, local_proxy_url)
+                tr = _mymemory_translate_chunked(txt, target_lang, source_lang, local_proxy_url)
             if tr is not None:
                 results[idx] = _preserve_edge_ws(texts[idx], tr)
 
@@ -312,11 +363,13 @@ _RESTORE_JS = r"""
 
 def _proxy_for_translate(tab: "BrowserTab") -> str | None:
     app = tab.app
+    # Always route through the local router when a proxy is configured; the router
+    # applies per-host bypass rules itself. A single-host pre-check here wrongly
+    # forced the MyMemory fallback (and googleapis) direct based on one host.
     if (
         app.settings.get("proxy_enabled")
         and app.settings.get("proxy_host")
         and app.proxy_router.port > 0
-        and not app.proxy_router.is_host_bypassed("translate.googleapis.com")
     ):
         return app.proxy_router.local_proxy_url
     return None
@@ -341,6 +394,10 @@ def translate_tab_page(tab: "BrowserTab", target_lang: str | None = None, ignore
 
     proxy_url = _proxy_for_translate(tab)
     start_url = tab.url
+    # Generation token: a newer translate/restore invalidates any in-flight worker
+    # so overlapping runs cannot interleave chunks against the same node list.
+    gen = int(getattr(tab, "_translate_gen", 0)) + 1
+    tab._translate_gen = gen
 
     try:
         task = tab.core.ExecuteScriptAsync(_COLLECT_NODES_JS)
@@ -365,6 +422,8 @@ def translate_tab_page(tab: "BrowserTab", target_lang: str | None = None, ignore
                 for pos in range(0, len(items), chunk_size):
                     if tab._disposed or tab.url != start_url:
                         return
+                    if getattr(tab, "_translate_gen", 0) != gen:
+                        return
                     chunk = items[pos : pos + chunk_size]
                     texts = [str(it["text"]) for it in chunk]
                     translated = translate_texts(texts, target_lang=lang, source_lang="auto", local_proxy_url=proxy_url)
@@ -374,10 +433,14 @@ def translate_tab_page(tab: "BrowserTab", target_lang: str | None = None, ignore
                     def _apply(p=pairs, first=is_first) -> None:
                         if tab._disposed or tab.core is None or tab.url != start_url:
                             return
+                        if getattr(tab, "_translate_gen", 0) != gen:
+                            return
+                        # Substitute LANG/BAR before PAIRS so a translation that
+                        # contains the literal '__LANG__'/'__BAR__' is not corrupted.
                         js = (
-                            _APPLY_BATCH_JS.replace("__PAIRS__", json.dumps(p, ensure_ascii=False))
-                            .replace("__LANG__", json.dumps(lang))
-                            .replace("__BAR__", "true" if first else "true")
+                            _APPLY_BATCH_JS.replace("__LANG__", json.dumps(lang))
+                            .replace("__BAR__", "true")
+                            .replace("__PAIRS__", json.dumps(p, ensure_ascii=False))
                         )
                         try:
                             tab.core.ExecuteScriptAsync(js)
@@ -399,6 +462,8 @@ def translate_tab_page(tab: "BrowserTab", target_lang: str | None = None, ignore
 def restore_tab_original(tab: "BrowserTab") -> None:
     if tab is None or tab.core is None or tab._disposed:
         return
+    # Invalidate any in-flight translation worker before restoring originals.
+    tab._translate_gen = int(getattr(tab, "_translate_gen", 0)) + 1
     try:
         tab.core.ExecuteScriptAsync(_RESTORE_JS)
     except Exception:

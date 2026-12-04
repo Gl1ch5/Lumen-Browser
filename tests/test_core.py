@@ -1292,6 +1292,7 @@ def test_v72_fixes() -> None:
         finally:
             srv.stop()
             router.stop()
+            st.close()
     print("V72 FIXES TEST PASSED")
 
 

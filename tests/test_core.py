@@ -400,7 +400,9 @@ def test_storage_and_server() -> None:
             # Verify POST /api/action, /api/settings, /api/shortcuts, /api/downloads/clear & DELETE /api/shortcuts
             def _req(path: str, method: str = "POST", body: dict | None = None) -> dict:
                 raw = json.dumps(body).encode("utf-8") if body is not None else None
-                headers = {"Content-Type": "application/json"} if raw is not None else {}
+                # The real frontend always sends application/json on POST (even with
+                # an empty body); mirror that so the CSRF guard accepts the request.
+                headers = {"Content-Type": "application/json"} if method in ("POST", "PUT", "PATCH") else {}
                 req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=raw, method=method, headers=headers)
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     return json.loads(resp.read().decode())

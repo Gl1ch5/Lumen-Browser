@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    name: Syntax checks (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: JS syntax check
+        run: |
+          for f in assets/chrome/*.js assets/overlay/*.js assets/pages/*.js assets/shared/*.js chrome-extension/*.js; do
+            node --check "$f" || exit 1
+          done
+      - name: Python syntax check
+        run: python -m compileall -q main.py browser installer tests
+
+  windows:
+    name: Tests + build (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Core unit tests
+        run: python tests/test_core.py
+      - name: Hidden-desktop GUI self-test (source)
+        run: python tests/test_hidden_gui.py source
+      - name: Build release artifacts
+        run: python installer/build_release.py
+      - name: Hidden-desktop GUI self-test (portable EXE)
+        run: python tests/test_hidden_gui.py exe
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-windows-x64
+          path: |
+            dist/LumenBrowserSetup.exe
+            dist/LumenBrowser.exe
+            dist/LumenBrowser-update.zip
+          if-no-files-found: error
+      - name: Upload GUI test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-test-reports
+          path: |
+            tests/out_source/**
+            tests/out_exe/**
+          if-no-files-found: ignore

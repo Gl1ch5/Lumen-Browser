@@ -1,0 +1,88 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  nightly:
+    name: Nightly build + prerelease (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Skip if this commit already has a nightly
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(git rev-parse --short=7 HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -q -- "-${SHA}\$"; then
+            echo "Nightly for $SHA already exists — skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        if: steps.check.outputs.skip != 'true'
+        run: pip install -r requirements.txt
+      - name: Core unit tests
+        if: steps.check.outputs.skip != 'true'
+        run: python tests/test_core.py
+      - name: Hidden-desktop GUI self-test (source)
+        if: steps.check.outputs.skip != 'true'
+        run: python tests/test_hidden_gui.py source
+      - name: Build release artifacts
+        if: steps.check.outputs.skip != 'true'
+        run: python installer/build_release.py
+      - name: Hidden-desktop GUI self-test (portable EXE)
+        if: steps.check.outputs.skip != 'true'
+        run: python tests/test_hidden_gui.py exe
+
+      - name: Publish nightly prerelease
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="nightly-${{ steps.check.outputs.date }}-${{ steps.check.outputs.sha }}"
+          gh release create "$TAG" \
+            dist/LumenBrowserSetup.exe \
+            dist/LumenBrowser.exe \
+            dist/LumenBrowser-update.zip \
+            --prerelease \
+            --title "Lumen Browser Nightly ${{ steps.check.outputs.date }} (${{ steps.check.outputs.sha }})" \
+            --notes "Automated nightly build from main @ ${{ steps.check.outputs.sha }}. All unit tests and hidden-desktop GUI self-tests passed. Prerelease — the stable auto-updater ignores it."
+
+      - name: Keep only the 10 most recent nightlies
+        if: steps.check.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | startswith("nightly-")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | while read -r old; do
+                [ -n "$old" ] && gh release delete "$old" --yes --cleanup-tag || true
+              done
+
+      - name: Upload GUI test reports
+        if: always() && steps.check.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-gui-reports
+          path: |
+            tests/out_source/**
+            tests/out_exe/**
+          if-no-files-found: ignore

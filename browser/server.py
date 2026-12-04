@@ -478,7 +478,15 @@ class LocalBrowserServer:
 
             def _handle_api_get(self, path: str, qs: dict[str, list[str]]) -> None:
                 if path == "/api/settings":
-                    self._send_json(parent.storage.get_settings())
+                    s = dict(parent.storage.get_settings())
+                    # Defense-in-depth on top of the Host/Origin guard: never hand
+                    # backend-only secrets to the page. The UI uses sync_token only
+                    # for the signed-in badge (truthiness) and never reads the DPAPI
+                    # vault blob. proxy_password / ai_api_key stay (editable forms).
+                    if s.get("sync_token"):
+                        s["sync_token"] = "redacted"
+                    s.pop("sync_vault_key_dpapi", None)
+                    self._send_json(s)
                 elif path == "/api/history":
                     q = (qs.get("q") or [""])[0]
                     try:

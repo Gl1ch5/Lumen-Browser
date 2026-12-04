@@ -199,7 +199,9 @@ def merge_sync_payload(
             try:
                 password_manager.merge_encrypted_sync(enc_pw, secret)
             except Exception:
-                logger.debug("Password vault merge skipped", exc_info=True)
+                # A decrypt failure here usually means the vault key changed on
+                # another device: surface it instead of silently diverging.
+                logger.warning("Password vault merge skipped (key mismatch?)", exc_info=True)
 
     return updated_settings
 

@@ -1077,6 +1077,15 @@ def test_v72_hardening() -> None:
             with urllib.request.urlopen(req, timeout=5) as r:
                 assert json.loads(r.read())["color_mode"] == "light"
 
+            # 5b. /api/settings redacts backend-only secrets but keeps editable fields (X2)
+            st.update_settings({"sync_token": "SECRET-TOKEN", "sync_vault_key_dpapi": "BLOB", "proxy_password": "pp"})
+            with urllib.request.urlopen(base + "/api/settings", timeout=5) as r:
+                got = json.loads(r.read())
+            check(got.get("sync_token") == "redacted", "sync_token redacted in API")
+            check("sync_vault_key_dpapi" not in got, "DPAPI vault blob not exposed")
+            check(got.get("proxy_password") == "pp", "editable proxy_password preserved")
+            check(st.get_settings().get("sync_token") == "SECRET-TOKEN", "stored token unchanged")
+
             # 6. RFC7233 suffix range serves the LAST N bytes; out-of-range start -> 416
             blob = bytes(range(256)) * 40  # 10240 bytes
             (srv.wallpapers_dir / "t.mp4").write_bytes(blob)
